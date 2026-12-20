@@ -1,4 +1,4 @@
-// MDRE 0.2.5：图片引用收集（图片管理面板与可分享副本共用）。
+// MarkFlow AW 0.2.5：图片引用收集（图片管理面板与可分享副本共用）。
 // 只读取文档模型与文档元数据，不做任何 IO；平台差异（读取图片字节）由调用方通过 env.invoke 完成。
 import { absoluteImagePath } from './image-path';
 

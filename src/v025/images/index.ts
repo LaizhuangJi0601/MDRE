@@ -1,4 +1,4 @@
-// MDRE 0.2.5：图片管理面板（桌面版插入第三个侧栏页签；插件版新建“图片管理/大纲导航”页签）。
+// MarkFlow AW 0.2.5：图片管理面板（桌面版插入第三个侧栏页签；插件版新建“图片管理/大纲导航”页签）。
 import { NodeSelection } from 'prosemirror-state';
 import { collectImageReferences, type ImageReference } from '../../image-references';
 import { documentHooks, env, type V025Env } from '../runtime';
@@ -83,6 +83,7 @@ function setupDesktop(): Panel {
       if (filesView) filesView.hidden = true;
       if (outlineView) outlineView.hidden = true;
       built.view.hidden = false;
+      document.getElementById('outline-panel')?.classList.remove('files-active');
       setSelected(tab, true);
       setSelected(filesTab, false);
       setSelected(outlineTab, false);
@@ -245,6 +246,25 @@ function refresh(force = false) {
   if (panel.view.hidden && !force) { dirty = true; return; }
   dirty = false;
   const doc = env().workspace?.active;
+  const bridge = (window as unknown as { mdre?: { texImageRows?: () => { index: number; name: string; displayPath: string; raw: string; resolved: string; exists: boolean }[]; texImageJump?: (index: number) => void; texImageOpen?: (index: number) => void } }).mdre;
+  if (doc?.kind === 'tex' && bridge?.texImageRows) {
+    const images = bridge.texImageRows();
+    const rows = images.map(image => {
+      const row = document.createElement('button'); row.type = 'button'; row.className = 'image-row';
+      row.title = `${image.name}\n${image.displayPath}`;
+      const name = document.createElement('span'); name.className = 'image-name'; name.textContent = image.name;
+      const path = document.createElement('span'); path.className = 'image-path'; path.textContent = image.displayPath;
+      row.append(name, path);
+      row.addEventListener('click', () => bridge.texImageJump?.(image.index));
+      name.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); bridge.texImageOpen?.(image.index); });
+      return row;
+    });
+    panel.list.replaceChildren(...rows);
+    panel.empty.hidden = rows.length > 0;
+    panel.empty.textContent = '当前 TeX 文档没有引用图片';
+    panel.list.hidden = rows.length === 0;
+    return;
+  }
   const references = doc ? collectImageReferences(doc) : [];
   const scrollTop = panel.list.scrollTop;
   panel.list.replaceChildren(...references.map((reference, index) => createRow(reference, index)));

@@ -1,6 +1,6 @@
 # Notices and licenses
 
-MDRE is licensed under MIT. Third-party copyright and usage terms are governed by each component's original license. This page identifies the main components, runtime tools and offline licensing materials.
+MarkFlow AW is licensed under MIT. Third-party copyright and usage terms are governed by each component's original license. This page identifies the main components, runtime tools and offline licensing materials.
 
 ## Main components
 
@@ -13,13 +13,18 @@ MDRE is licensed under MIT. Third-party copyright and usage terms are governed b
 | KaTeX / MathLive | Equation rendering, fonts and visual editing | [KaTeX](https://github.com/KaTeX/KaTeX) · [MathLive](https://github.com/arnog/mathlive) |
 | Mermaid / highlight.js | Diagrams and code highlighting | [Mermaid](https://github.com/mermaid-js/mermaid) · [highlight.js](https://github.com/highlightjs/highlight.js) |
 | pdf.js | PDF page rendering, zoom and thumbnails | [pdf.js](https://mozilla.github.io/pdf.js/) |
-| Mammoth | Word documents converted to HTML for reading | [Mammoth](https://github.com/mwilliamson/mammoth.js) |
+| Mammoth | Word documents converted to HTML for reading |
+| xlsx / SheetJS | XLSX/XLSM read-only spreadsheet parsing | [SheetJS](https://sheetjs.com/) | [Mammoth](https://github.com/mwilliamson/mammoth.js) |
 | Serde / serde_json / Tokio | Serialization and async runtime | [Serde](https://github.com/serde-rs/serde) · [serde_json](https://github.com/serde-rs/json) · [Tokio](https://github.com/tokio-rs/tokio) |
 | windows-rs / webview2-com | Windows and WebView2 interfaces | [windows-rs](https://github.com/microsoft/windows-rs) · [webview2-com](https://github.com/wravery/webview2-rs) |
 
 ## Runtime and external tools
 
-The Windows interface and PDF output use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Word conversion invokes a user-installed [Pandoc](https://pandoc.org/), distributed separately from MDRE.
+The Windows interface and PDF output use [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Word conversion invokes a user-installed [Pandoc](https://pandoc.org/), distributed separately from MarkFlow AW.
+
+## TeX feature design acknowledgements
+
+The TeX editor interactions for problems, SyncTeX navigation, structure tree, completion, symbol palette and word count were informed by the public documentation and user experience of [TeXstudio](https://github.com/texstudio-org/texstudio) and [Overleaf](https://docs.overleaf.com/). MarkFlow AW does not copy TeXstudio GPL code or `.cwl` data; these features are independently implemented and invoke the user-installed TeX Live tools `latexmk`, `synctex` and `texcount`. Thanks to both projects and their contributors.
 
 ## Development tools
 

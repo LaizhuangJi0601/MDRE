@@ -27,8 +27,10 @@
   :root[data-motion="on"] :is(#tooltip,#image-preview):not([hidden]) { opacity:0; }
 }
 
-/* 小范围新内容（新建标签、展开的子项）只做原位淡入，不移动既有内容。 */
-:root[data-motion="on"] :is(#tabs > button,.file-children,.outline-children,.front-matter-body,.code-body,.ML__keyboard) {
+/* 小范围新内容（新建标签等）只做原位淡入，不移动既有内容。
+   目录/大纲树展开必须即时显示：对 .file-children/.outline-children 做透明度动画会在每次展开时从0淡入，
+   用户看到的就是“闪一下/刷新一遍”。树展开不再挂任何重播动画。 */
+:root[data-motion="on"] :is(#tabs > button,.front-matter-body,.code-body,.ML__keyboard) {
   animation:mdre-reveal var(--motion-swap) var(--motion-ease);
 }
 @keyframes mdre-reveal { from { opacity:0; } to { opacity:1; } }

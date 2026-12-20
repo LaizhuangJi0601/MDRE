@@ -1,4 +1,4 @@
-// 文件格式模块入口（MDRE 0.3.0）：txt/代码/docx 的纯前端支持。
+// 文件格式模块入口（MarkFlow AW 0.3.0）：txt/代码/docx 的纯前端支持。
 // 纯模块：不访问 Tauri/vscode API、不 import 项目内其他文件、不 import CSS。
 // 由接线方引入 `formats.css`，并把宿主主题/字体等通过 CodeEditor 的 appearance() 回调注入。
 
@@ -8,6 +8,8 @@ export {
   supportedCodeExtensions,
   fileName,
   extensionOf,
+  imageMimeFor,
+  mediaMimeFor,
   type FileKind,
   type CodeLanguage,
 } from './detect';

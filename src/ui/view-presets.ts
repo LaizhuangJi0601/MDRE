@@ -34,7 +34,8 @@ export function setupViewPresets(options: { read: () => Omit<ViewState, 'name'>;
   }
   const free = document.createElement('button'); free.dataset.view = '自由模式'; free.role = 'menuitemradio'; free.textContent = '自由模式（按当前组合）';
   free.onclick = () => { popup.hidden = true; button.setAttribute('aria-expanded', 'false'); }; popup.append(free);
-  button.onclick = () => { const rect = button.getBoundingClientRect(); popup.style.left = Math.max(4, Math.min(rect.left, innerWidth - 220)) + 'px'; popup.style.top = 'auto'; popup.style.bottom = (innerHeight - rect.top + 4) + 'px'; popup.hidden = !popup.hidden; button.setAttribute('aria-expanded', String(!popup.hidden)); };
+  // 弹出层贴在状态栏按钮正上方并右对齐；宽度由内容决定，不能再按旧假设的 220px 计算而溢出窗口。
+  button.onclick = () => { popup.hidden = !popup.hidden; button.setAttribute('aria-expanded', String(!popup.hidden)); };
   picker.addEventListener('mousedown', event => event.preventDefault());
   document.addEventListener('pointerdown', event => { if (!picker.contains(event.target as Node)) { popup.hidden = true; button.setAttribute('aria-expanded', 'false'); } });
   const observer = new MutationObserver(sync);

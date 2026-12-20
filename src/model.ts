@@ -156,7 +156,7 @@ export const schema = new Schema({
     size: { attrs: { size: {} }, toDOM: m => ['span', { style: `font-size:${m.attrs.size}` }, 0] },
     sup: { toDOM: () => ['sup', 0] },
     sub: { toDOM: () => ['sub', 0] },
-    // HTML 保留原始属性；工具栏颜色和高亮仍使用 MDRE 自定义标签。
+    // HTML 保留原始属性；工具栏颜色和高亮仍使用 MarkFlow AW 自定义标签。
     html: { attrs: { open: {}, close: {} }, excludes: '', toDOM: mark => {
       const template = document.createElement('template');
       template.innerHTML = sanitizeHtml(String(mark.attrs.open));

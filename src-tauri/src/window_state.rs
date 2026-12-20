@@ -49,6 +49,44 @@ pub struct Screen {
 struct FileState {
     #[serde(default)]
     windows: BTreeMap<String, Bounds>,
+    // 0.3.1：主窗口状态由前端通过 load/save_window_state 读写；与辅助窗口共用 window-state.json。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    main: Option<MainWindowState>,
+}
+
+// 主窗口状态；尺寸在保存/读取时钳制到合理范围（640x480..10000）。
+const MAIN_MIN_WIDTH: u32 = 640;
+const MAIN_MIN_HEIGHT: u32 = 480;
+const MAIN_MAX_SIZE: u32 = 10000;
+const MAIN_DEFAULT_WIDTH: u32 = 1440;
+const MAIN_DEFAULT_HEIGHT: u32 = 960;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MainWindowState {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+impl Default for MainWindowState {
+    fn default() -> Self {
+        Self { x: 0, y: 0, width: MAIN_DEFAULT_WIDTH, height: MAIN_DEFAULT_HEIGHT, maximized: false }
+    }
+}
+
+impl MainWindowState {
+    pub fn clamped(self) -> Self {
+        Self {
+            width: self.width.clamp(MAIN_MIN_WIDTH, MAIN_MAX_SIZE),
+            height: self.height.clamp(MAIN_MIN_HEIGHT, MAIN_MAX_SIZE),
+            ..self
+        }
+    }
+    fn is_reasonable(&self) -> bool {
+        (MAIN_MIN_WIDTH..=MAIN_MAX_SIZE).contains(&self.width) && (MAIN_MIN_HEIGHT..=MAIN_MAX_SIZE).contains(&self.height)
+    }
 }
 
 // 同一进程内多个窗口可能同时关闭；读改写串行化，避免互相覆盖。
@@ -105,6 +143,42 @@ pub fn store(root: &Path, label: &str, bounds: Bounds) {
     if let Err(error) = write_file(root, &state) {
         eprintln!("MDRE 窗口位置保存失败：{error}");
     }
+}
+
+/// 读取主窗口状态；记录缺失、损坏或尺寸越界时返回默认值（1440x960）。
+pub fn load_main(root: &Path) -> MainWindowState {
+    let _guard = LOCK.lock().ok();
+    match read_file(root).main {
+        Some(main) if main.is_reasonable() => main.clamped(),
+        _ => MainWindowState::default(),
+    }
+}
+
+/// 保存主窗口状态；尺寸钳制到 640x480..10000，并保留同一文件里的辅助窗口记录。
+pub fn store_main(root: &Path, state: MainWindowState) -> Result<(), String> {
+    let Ok(_guard) = LOCK.lock() else { return Err("窗口状态锁不可用".into()); };
+    let mut file = read_file(root);
+    file.main = Some(state.clamped());
+    write_file(root, &file)
+}
+
+// 状态文件放在 app data（与 settings.json 同级）；验收脚本可用 MDRE_DATA_DIR 隔离。
+fn state_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    if let Some(directory) = std::env::var_os("MDRE_DATA_DIR") {
+        if !directory.is_empty() { return Ok(PathBuf::from(directory)); }
+    }
+    app.path().app_data_dir().map_err(|error| format!("无法确定窗口状态目录：{error}"))
+}
+
+#[tauri::command]
+pub fn load_window_state(app: tauri::AppHandle) -> MainWindowState {
+    state_root(&app).map(|root| load_main(&root)).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn save_window_state(app: tauri::AppHandle, state: MainWindowState) -> Result<(), String> {
+    store_main(&state_root(&app)?, state)
 }
 
 /// 把保存的位置钳制到当前可见屏幕内：换显示器、分辨率或 DPI 变化后不会跑到屏幕外。
@@ -207,5 +281,43 @@ mod tests {
     fn empty_screen_list_still_returns_sane_size() {
         let clamped = clamp(Bounds::new(10, 10, 100, 100), &[], 700, 500);
         assert_eq!(clamped, Bounds::new(10, 10, 700, 500));
+    }
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../.tmp/rust-tests/window-state-{tag}"));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn main_window_state_roundtrip_and_clamp() {
+        let root = temp_root("roundtrip");
+        // 文件不存在时返回默认值。
+        assert_eq!(load_main(&root), MainWindowState::default());
+        // 保存时把过小尺寸钳制到 640x480，其余字段保留。
+        store_main(&root, MainWindowState { x: -120, y: 80, width: 100, height: 50, maximized: true }).unwrap();
+        assert_eq!(
+            load_main(&root),
+            MainWindowState { x: -120, y: 80, width: MAIN_MIN_WIDTH, height: MAIN_MIN_HEIGHT, maximized: true }
+        );
+        // 保存主窗口状态不会覆盖辅助窗口记录。
+        store(&root, "settings", Bounds::new(10, 20, 800, 600));
+        store_main(&root, MainWindowState { x: 1, y: 2, width: 1280, height: 720, maximized: false }).unwrap();
+        assert_eq!(load(&root, "settings"), Some(Bounds::new(10, 20, 800, 600)));
+        assert_eq!(load_main(&root).width, 1280);
+        // 超过上限时钳制到 10000。
+        store_main(&root, MainWindowState { x: 0, y: 0, width: 20000, height: 12000, maximized: false }).unwrap();
+        assert_eq!((load_main(&root).width, load_main(&root).height), (MAIN_MAX_SIZE, MAIN_MAX_SIZE));
+    }
+
+    #[test]
+    fn main_window_state_invalid_file_returns_default() {
+        let root = temp_root("invalid");
+        std::fs::write(root.join(FILE_NAME), b"not json").unwrap();
+        assert_eq!(load_main(&root), MainWindowState::default());
+        // 尺寸越界的记录视为无效并回到默认值。
+        std::fs::write(root.join(FILE_NAME), br#"{"main":{"x":0,"y":0,"width":10,"height":10,"maximized":true}}"#).unwrap();
+        assert_eq!(load_main(&root), MainWindowState::default());
     }
 }

@@ -9,7 +9,7 @@ type History = { forward: Patch; inverse: Patch; before: Selection; after: Selec
 export type Draft = Ticket & { range: Range; text: string };
 export type ReadingAnchor = { block: string; source: number; offset: number };
 // v0.3.0：文档类型。markdown 走原有模型/渲染；code/text 为纯文本编辑；docx/pdf 只读查看。
-export type DocumentKind = 'markdown' | 'code' | 'text' | 'docx' | 'pdf';
+export type DocumentKind = 'markdown' | 'code' | 'text' | 'docx' | 'pdf' | 'ppt' | 'image' | 'sheet' | 'csv' | 'html' | 'media' | 'notebook' | 'tex';
 export type SessionOptions = { title?: string; path?: string | null; encoding?: string; bom?: boolean; diskFingerprint?: string | null; savedText?: string; kind?: DocumentKind };
 export function fingerprint(text: string): string {
   let value = 0xcbf29ce484222325n;

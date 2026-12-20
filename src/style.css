@@ -6,12 +6,18 @@
 button,input,select { font:inherit } button { color:inherit; cursor:pointer; border:0; border-radius:4px; background:transparent } button:hover { background:var(--hover) } button:disabled { opacity:.35; cursor:default } button:focus-visible,input:focus-visible,select:focus-visible,#divider:focus-visible { outline:1px solid var(--accent); outline-offset:-1px }
 #titlebar,.tabs-bar,#edit-bar,.toolbar,#error,#status { flex-shrink:0 } #titlebar { height:36px; display:flex; align-items:center; gap:8px; background:var(--surface); user-select:none; padding-left:12px; border-bottom:1px solid var(--border) }
 .app-icon { width:22px; height:22px; border-radius:3px } #menubar { display:flex; align-items:center; height:100%; gap:1px } .menu { position:relative } .menu-trigger { padding:5px 10px; font-size:13px; height:28px } .menu-trigger[aria-expanded="true"] { background:var(--hover) }
-.title-drag { flex:1; min-width:60px; align-self:stretch; display:flex; align-items:center; justify-content:center; cursor:default } #window-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:420px; color:var(--muted); font-size:12px; pointer-events:none }
+.title-drag { position:absolute; left:50%; top:0; bottom:0; transform:translateX(-50%); max-width:420px; display:flex; align-items:center; justify-content:center; cursor:default; min-width:0 } #window-title { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100%; min-width:0; color:var(--muted); font-size:12px; pointer-events:none }
 .window-controls { display:flex; align-self:stretch; margin-left:auto } .window-controls .icon-button { width:44px; height:35px; border-radius:0 } .window-controls svg { width:15px; height:15px; stroke-width:1.2 } #window-close:hover { background:#c42b1c; color:white }
 .menu-popup { position:absolute; top:31px; left:0; z-index:100; min-width:240px; background:var(--surface); border:1px solid var(--border); padding:5px; border-radius:5px; box-shadow:0 4px 16px #0002; font-size:13px }
 .menu-popup button { display:flex; align-items:center; justify-content:space-between; width:100%; gap:28px; padding:0 10px; height:30px; text-align:left; border-radius:3px } .menu-popup kbd { color:var(--muted); font:11px "Segoe UI",sans-serif } .menu-popup hr { border:0; border-top:1px solid var(--border); margin:5px 4px } .menu-field { display:flex; justify-content:space-between; align-items:center; padding:5px 9px; gap:16px } .menu-field select { font-size:12px; width:112px }
 /* 顶部三行：① 图标/菜单/窗口按钮 ② 编辑按钮区（撤销 → 刷新渲染）③ 文件标签。 */
-.tabs-bar { height:34px; display:flex; align-items:stretch; border-bottom:1px solid var(--border); min-width:0; flex-shrink:0 }
+.tabs-bar { height:34px; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:stretch; border-bottom:1px solid var(--border); min-width:0; flex-shrink:0 }
+#sidebar-title { border-right:1px solid var(--border); flex-shrink:0 }
+#ai-header-slot { display:flex; align-items:center; gap:6px; padding:0 6px; border-left:1px solid var(--border); min-width:0; flex-shrink:0 }
+#ai-header-slot .icon-button { width:24px; height:24px }
+#ai-header-slot .icon-button svg { width:14px; height:14px }
+#ai-header-slot #ai-state-text { font-size:11px; white-space:nowrap }
+#ai-header-slot #ai-model-text { font-size:10.5px; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #edit-bar { display:flex; align-items:center; gap:2px; min-width:0; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid var(--border); flex-shrink:0; background:var(--surface) }
 #edit-bar::-webkit-scrollbar { display:none }
 #edit-bar .toolbar { height:36px; padding:0 6px; flex-wrap:nowrap }
@@ -105,6 +111,9 @@ dialog { color:var(--text); background:var(--surface); border:1px solid var(--bo
 .ProseMirror .front-matter-body { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; padding:0 12px 8px }
 .ProseMirror .front-matter-body dt { color:var(--muted) } .ProseMirror .front-matter-body dd { margin:0; overflow-wrap:anywhere }
 @media(max-width:1000px) { #window-title { max-width:240px } #tabs button { min-width:120px; max-width:180px } .toolbar { padding-inline:4px } #status { gap:7px } #recovery-status { max-width:26% } }
+#doc-toolbar { flex:1 1 auto; min-width:0; display:flex; justify-content:center; gap:10px; padding:0 8px; }
+#doc-toolbar > .aux-toolbar { flex:0 1 auto; width:auto; justify-content:center; border-bottom:0; }
+#doc-toolbar[hidden], #format-toolbar[hidden], .view-tools[hidden] { display:none !important; }
 #format-toolbar { overflow-x:auto; scrollbar-width:none; flex-shrink:1 } #format-toolbar::-webkit-scrollbar { display:none }
 .dropdown { position:relative; display:inline-flex } .has-caret { width:38px } .caret { width:0; height:0; margin-left:2px; border-left:4px solid transparent; border-right:4px solid transparent; border-top:4px solid var(--muted) }
 .dropdown-popup { position:fixed; z-index:120; min-width:150px; background:var(--surface); border:1px solid var(--border); padding:5px; border-radius:5px; box-shadow:0 4px 16px #0002; font-size:13px }
@@ -350,6 +359,12 @@ main.source-hidden #render-pane { grid-column:2; grid-row:2 }
 .folder-row::after { content:'›'; margin-left:auto; color:var(--muted); }
 .folder-row[aria-expanded="true"]::after { content:'⌄'; }
 .file-children { margin-left:12px; border-left:1px solid var(--border); }
+/* 大目录性能：离屏文件节点由浏览器跳过样式/绘制，滚动时再按需恢复；不改变展开状态与 DOM。 */
+.file-tree-node { content-visibility:auto; contain-intrinsic-size:auto 27px; }
+.file-glyph img { content-visibility:auto; }
+/* 0.3.1：文件树就地输入（重命名/新建），与行高、字号保持一致。 */
+.file-inline-input { width:calc(100% - 8px); margin:2px 4px; padding:4px 6px; font-size:12px; color:var(--text); background:var(--surface); border:1px solid var(--accent); border-radius:4px; }
+.file-inline-input[aria-invalid="true"] { border-color:var(--danger); }
 .opened-head { font-size:11px; color:var(--muted); margin:10px 6px 4px; border-top:1px solid var(--border); padding-top:8px; }
 #panes.welcome-state { grid-template-columns:var(--outline-width) minmax(0,1fr); }
 #panes.welcome-state #source-pane, #panes.welcome-state #divider, #panes.welcome-state #render-pane { display:none; }
@@ -413,7 +428,6 @@ main.has-outline { --outline-width:var(--sidebar-width,216px); }
 #render.paper-paged { overflow-anchor:none; }
 /* 两端对齐必须允许浏览器分配普通空格的间距，连续与分页正文一致。 */
 #render.paper-mode .ProseMirror p { white-space:normal; text-align:var(--paper-align,justify); }
-:root[data-image-layout="fit"] .ProseMirror img[data-src] { width:100%!important; height:auto; max-height:none; }
 /* 专注出口和纸张信息各占一个角落。 */
 #focus-exit { bottom:auto; top:16px; }
 
@@ -523,7 +537,7 @@ body[data-settings-window] #settings-error:not(:empty) { flex-shrink:0; }
 
 /* v0.3.0 界面缩放：只缩放正文以外的界面元素（标题栏、菜单、工具栏、侧栏含文件列表、状态栏、查找条、
    欢迎页与弹窗）；正文、源码编辑区保持字号设置独立控制，不参与缩放。 */
-:root { --ui-scale:1 }
+:root { --ui-scale:1; --ui-scale-inv:1 }
 #titlebar, #edit-bar, .tabs-bar, #search-bar, #outline-panel, #status, #welcome, #focus-exit {
   zoom: var(--ui-scale);
 }
@@ -562,6 +576,23 @@ body.aux-booting dialog { visibility:hidden!important }
 #update-error { color:var(--danger); min-height:0; font-size:12px }
 #settings-update[hidden] { display:none }
 /* v0.3.0 非 Markdown 文档视图：代码编辑区、Word 阅读区、PDF 查看器与大纲缩略图。 */#code-pane { grid-column:2 / -1; grid-row:2 }
+/* v0.3.1：图片/表格/HTML/音视频/Notebook/TeX 共用全宽辅助视图。 */
+#aux-pane { grid-column:2 / -1; grid-row:2; display:flex; flex-direction:column; min-height:0; background:var(--surface); }
+#aux-host { flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+#aux-state { margin-left:8px; color:var(--muted); font-size:12px; font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aux-split { flex:1; min-height:0; display:flex; flex-direction:row; }
+.aux-split > .aux-main { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
+.aux-split > .aux-side { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; border-left:1px solid var(--border); }
+.aux-toolbar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 10px; border-bottom:1px solid var(--border); background:var(--surface); }
+.aux-toolbar button { height:26px; padding:0 10px; font-size:12px; }
+.aux-editor-host { flex:1; min-height:0; display:flex; }
+.aux-preview { flex:1; min-height:0; overflow:auto; padding:16px 20px; background:var(--surface); }
+.aux-media-host { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:16px; }
+.aux-media-host audio { width:min(720px,90%); }
+.aux-media-host video { max-width:100%; max-height:100%; background:#000; }
+.aux-error { margin:24px; color:var(--danger); }
+.aux-tex-status { color:var(--muted); font-size:12px; margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aux-tex-log { max-height:35%; overflow:auto; margin:0; padding:10px 14px; border-top:1px solid var(--border); background:var(--soft); color:var(--text); font-size:12px; line-height:1.5; white-space:pre-wrap; }
 #code-host { flex:1; min-height:0; overflow:hidden; display:flex }
 #code-host > * { flex:1; min-width:0 }
 #docx-view, #pdf-view { flex:1; min-height:0; overflow:auto; position:relative }
@@ -576,3 +607,286 @@ body.aux-booting dialog { visibility:hidden!important }
   max-width: calc((100vw - 24px) / var(--ui-scale));
   max-height: calc((100vh - 24px) / var(--ui-scale));
 }
+
+.aux-tex-engine { height:26px; max-width:112px; font-size:12px; }
+.aux-tex-flag { display:flex; align-items:center; gap:4px; font-size:12px; color:var(--muted); }
+.aux-tex-outputline { padding:4px 10px; border-top:1px solid var(--border); font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.aux-tex-output { overflow:hidden; text-overflow:ellipsis; }
+/* v0.3.1：TeX 文档在状态栏中间显示编译输出目录，点击选择目录。 */
+#tex-output-status { position:absolute; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:6px; height:20px; max-width:min(520px,45vw); padding:0 8px; border:1px solid var(--border); border-radius:4px; background:var(--surface); color:var(--text); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#tex-output-status::before { content:'导出'; color:var(--muted); flex-shrink:0; }
+#tex-output-path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#tex-output-status:hover { background:var(--hover); }
+#tex-output-status[hidden] { display:none; }
+html:not([data-doc-kind="markdown"]) #reading-width { display:none !important; }
+/* v0.3.1：TeX 视图去掉顶部标题行，工具栏横跨源码+预览；中间分隔条可拖动。 */
+#aux-pane.aux-tex-mode > .pane-title { display:none; }
+.aux-tex-layout { flex:1; min-height:0; display:flex; flex-direction:column; }
+.aux-tex-split { flex:1; min-height:0; }
+.aux-split-divider { flex:0 0 6px; cursor:col-resize; background:var(--border); border-inline:2px solid var(--soft); touch-action:none; }
+.aux-split-divider:hover, .aux-split-divider:focus-visible { background:var(--accent); }
+#tex-export-dialog { width:min(560px,92vw); max-height:calc((100vh - 24px)/var(--ui-scale)); }
+#tex-export-dialog .tex-export-list { max-height:min(320px,50vh); overflow:auto; display:flex; flex-direction:column; gap:4px; margin:10px 0; padding:6px; border:1px solid var(--border); border-radius:6px; }
+#tex-export-dialog .tex-export-row { display:flex; align-items:center; gap:8px; padding:4px 6px; border-radius:4px; font-size:12px; }
+#tex-export-dialog .tex-export-row:hover { background:var(--hover); }
+#tex-export-dialog .tex-export-row span:nth-of-type(1) { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#tex-export-dialog .tex-export-size { color:var(--muted); font-variant-numeric:tabular-nums; }
+/* MarkFlow AW 欢迎页：标题、单行标语与三个按钮居中；无边框容器。 */
+#welcome .welcome-inner { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; width:100%; max-width:100%; padding:0 24px; border:0; border-radius:0; box-shadow:none; background:transparent; box-sizing:border-box; }
+#welcome h1 { margin:0 0 10px; font-size:42px; letter-spacing:-.02em; white-space:nowrap; }
+#welcome .welcome-tagline { width:100%; max-width:100%; margin:0 0 28px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:center; text-align-last:center; font-size:13px; }
+#welcome .welcome-actions { display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; }
+#welcome .welcome-actions button { margin:0; }
+
+/* TeX 工具栏：左右分组铺满整行；功能按钮为纯图标 + 悬浮提示。 */
+.aux-tex-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:nowrap; padding:5px 10px; }
+.aux-toolbar-group { display:flex; align-items:center; gap:6px; min-width:0; }
+.aux-toolbar-group:last-child { margin-left:0; }
+.aux-toolbar .aux-icon-button { width:28px; height:26px; padding:0; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; }
+.aux-toolbar .aux-icon-button svg { width:16px; height:16px; }
+.aux-toolbar .aux-primary-icon { color:#fff; background:var(--accent); border-color:var(--accent); }
+.aux-toolbar .aux-primary-icon:hover { filter:brightness(1.06); }
+.aux-toolbar .aux-primary-icon:disabled { opacity:.6; }
+.aux-tex-flag { display:inline-flex; align-items:center; gap:5px; font-size:12px; color:var(--muted); white-space:nowrap; }
+.aux-tex-flag svg { width:14px; height:14px; }
+.aux-tex-engine { height:26px; max-width:104px; font-size:12px; }
+
+/* 侧栏顶部“新建/打开/文件夹”图标放大。 */
+.sidebar-actions .icon-button { width:38px; height:38px; }
+.sidebar-actions .icon-button svg { width:24px; height:24px; }
+.sidebar-tabs button svg { width:16px; height:16px; }
+/* 检查更新独立窗口：按界面缩放铺满窗口，避免内容固定尺寸留下空白。 */
+body.update-window { display:block; margin:0; height:100vh; overflow:hidden; }
+body.update-window #update-window { position:fixed; inset:0; margin:0; width:calc(100vw / var(--ui-scale)); height:calc(100vh / var(--ui-scale)); max-width:none; max-height:none; border:0; border-radius:0; box-shadow:none; }
+/* TeX 设置：编译器检测信息与下载入口 */
+.tex-toolchain { white-space:pre-line; font-size:12px; line-height:1.6; color:var(--muted); padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--soft); margin:8px 0; }
+.tex-toolchain[data-state="error"] { color:var(--danger); }
+.tex-toolchain[data-state="ok"] { color:var(--text); }
+#tex-download-links { flex-wrap:wrap; }
+/* TeX 底部问题/日志面板与结构树 */
+.aux-tex-bottom { flex:0 0 180px; min-height:100px; max-height:70%; display:flex; flex-direction:column; border-top:1px solid var(--border); background:var(--surface); }
+.aux-tex-bottom[hidden] { display:none; }
+.aux-tex-bottom-tabs { display:flex; align-items:center; gap:4px; padding:4px 8px; border-bottom:1px solid var(--border); flex-shrink:0; }
+.aux-tex-bottom-tabs button { height:24px; padding:0 9px; font-size:12px; border:0; background:transparent; color:var(--muted); }
+.aux-tex-bottom-tabs button.active { color:var(--text); background:var(--hover); border-radius:4px; }
+.aux-tex-bottom-tabs .aux-icon-button { margin-left:auto; }
+.aux-tex-problems { flex:1; min-height:0; overflow:auto; padding:4px 8px; }
+.aux-problem-row { display:flex; align-items:flex-start; gap:7px; width:100%; text-align:left; padding:4px 6px; border:0; border-radius:4px; background:transparent; font-size:12px; color:var(--text); }
+.aux-problem-row:hover { background:var(--hover); }
+.aux-problem-badge { flex:0 0 auto; width:16px; height:16px; border-radius:3px; display:grid; place-items:center; font-size:10px; font-weight:700; color:#fff; background:var(--danger); }
+.aux-problem-row.warning .aux-problem-badge { background:#b7791f; }
+.aux-problem-message { flex:1; min-width:0; overflow-wrap:anywhere; }
+.aux-problem-line { color:var(--muted); font-variant-numeric:tabular-nums; }
+.aux-problem-empty { margin:6px 4px; color:var(--muted); font-size:12px; }
+.aux-tex-wordcount { padding:6px 10px; font-size:12px; color:var(--text); border-bottom:1px solid var(--border); }
+.aux-structure-group { margin:2px 0 6px; }
+.aux-structure-group > summary { cursor:pointer; color:var(--muted); font-size:11px; padding:3px 6px; }
+.aux-structure-item { display:block; width:100%; text-align:left; }
+/* TeX 符号面板 */
+.tex-symbol-dialog { width:min(720px,92vw); max-height:min(680px,calc(100vh - 40px)); }
+.tex-symbol-dialog #tex-symbol-search, .tex-symbol-dialog input[type="search"] { width:100%; margin:8px 0; }
+.tex-symbol-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(86px,1fr)); gap:6px; max-height:430px; overflow:auto; padding:6px; border:1px solid var(--border); border-radius:6px; }
+.tex-symbol-button { display:flex; flex-direction:column; align-items:center; gap:2px; min-height:52px; padding:5px; border:1px solid var(--border); border-radius:5px; background:var(--surface); color:var(--text); }
+.tex-symbol-button:hover { background:var(--hover); }
+.tex-symbol-button span { font-size:20px; line-height:1.1; }
+.tex-symbol-button small { max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:10px; color:var(--muted); }
+.aux-tex-bottom-resizer { flex:0 0 6px; cursor:ns-resize; background:transparent; border-bottom:1px solid transparent; }
+.aux-tex-bottom-resizer:hover { background:var(--hover); border-bottom-color:var(--accent); }
+.aux-tex-bottom-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+.aux-tex-bottom-body > .aux-tex-problems, .aux-tex-bottom-body > .aux-tex-log { flex:1 1 auto; min-height:0; height:100%; max-height:none; }
+.aux-tex-bottom-body > [hidden] { display:none !important; }
+
+.aux-primary-icon.compiling svg { animation: aux-compile-spin 1s linear infinite; }
+@keyframes aux-compile-spin { to { transform: rotate(360deg); } }
+
+/* v0.3.1：TeX 符号面板独立浮窗，可拖动、缩放并记忆位置/大小。 */
+.tex-symbol-dialog { position:fixed; margin:0; padding:0; display:flex; flex-direction:column; min-width:360px; min-height:220px; max-width:calc(100vw - 20px); max-height:calc(100vh - 20px); resize:both; overflow:hidden; border:1px solid var(--border); border-radius:8px; background:var(--surface); color:var(--text); box-shadow:0 18px 50px #0005; }
+.tex-symbol-titlebar { flex:0 0 34px; display:flex; align-items:center; gap:8px; padding:0 8px 0 12px; border-bottom:1px solid var(--border); cursor:move; user-select:none; }
+.tex-symbol-titlebar h3 { margin:0; font-size:13px; font-weight:600; }
+.tex-symbol-window-controls { display:flex; margin-left:auto; gap:2px; }
+.tex-symbol-window-controls .aux-icon-button { width:26px; height:26px; }
+.tex-symbol-window-controls svg { width:14px; height:14px; }
+.tex-symbol-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; padding:8px 10px 10px; }
+.tex-symbol-body > input { flex:0 0 auto; }
+.tex-symbol-grid { flex:1 1 auto; max-height:none; }
+.tex-symbol-dialog.minimized { height:34px !important; min-height:34px; resize:none; }
+.tex-symbol-dialog.minimized .tex-symbol-body { display:none; }
+.tex-symbol-dialog.fullscreen { left:0 !important; top:0 !important; width:100vw !important; height:100vh !important; max-width:none; max-height:none; border-radius:0; }
+
+.aux-html-frame { flex:1 1 auto; width:100%; height:100%; min-height:0; border:0; background:#fff; }
+
+/* 选区强调：CodeMirror 绘制层需要显式覆盖主题的浅色选区。 */
+.cm-editor .cm-selectionBackground,
+.cm-editor.cm-focused .cm-selectionBackground {
+  background: rgba(0, 120, 212, .38) !important;
+}
+.cm-editor .cm-content ::selection { background: rgba(0, 120, 212, .38) !important; }
+:root[data-theme="dark"] .cm-editor .cm-selectionBackground,
+:root[data-theme="dark"] .cm-editor.cm-focused .cm-selectionBackground {
+  background: rgba(108, 182, 255, .42) !important;
+}
+:root[data-theme="dark"] .cm-editor .cm-content ::selection { background: rgba(108, 182, 255, .42) !important; }
+
+/* 欢迎页：放宽说明文字、拉开三行之间的间距，避免窄而拥挤。 */
+#welcome .welcome-inner { padding: 0 32px; }
+#welcome h1 { margin-bottom: 18px; }
+#welcome .welcome-tagline {
+  max-width: min(820px, 92vw);
+  margin: 0 0 34px;
+  font-size: 17px;
+  line-height: 1.75;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+#welcome .welcome-actions { gap: 12px; }
+
+#settings-dialog .settings-subsection { display:flex; flex-direction:column; gap:12px; margin-bottom:20px }
+#settings-dialog .settings-subheading { margin:2px 0 0; font-size:16px; font-weight:600; color:var(--text); letter-spacing:.01em }
+#settings-dialog .settings-navigation button { overflow-wrap:anywhere }
+
+#docx-view .docx-pages { display:flex; flex-direction:column; align-items:center; gap:18px; padding:24px; background:var(--soft) }
+#docx-view .docx-page { width:794px; min-height:1123px; box-sizing:border-box; padding:48px 56px; background:#fff; color:#1f2328; box-shadow:0 2px 12px #0002; overflow:hidden; counter-increment:docx-page }
+#docx-view .docx-page::after { content:counter(docx-page); display:block; text-align:center; color:#888; font-size:10px; margin-top:18px }
+#docx-view .docx-pages { counter-reset:docx-page }
+#docx-view .docx-page-inner { width:100%; min-height:100%; }
+#docx-view .docx-flow { width:682px; visibility:hidden; position:absolute; pointer-events:none }
+/* v0.3.2 settings tables and integrated path pickers */
+#settings-dialog .settings-path-control { display:flex; gap:6px; align-items:center; width:100%; }
+#settings-dialog .settings-path-control input { flex:1; min-width:0; }
+#settings-dialog .settings-path-control button { flex:0 0 auto; padding:5px 9px; border:1px solid var(--border); border-radius:5px; }
+#settings-dialog .ai-diag-table,#settings-dialog .settings-info-table { width:100%; border-collapse:collapse; font-size:12px; margin:8px 0; }
+#settings-dialog .ai-diag-table th,#settings-dialog .ai-diag-table td,#settings-dialog .settings-info-table th,#settings-dialog .settings-info-table td { border:1px solid var(--border); padding:5px 8px; text-align:left; vertical-align:top; }
+#settings-dialog .ai-diag-table thead th { background:var(--soft); color:var(--muted); font-weight:600; }
+#settings-dialog .ai-diag-table tbody th,#settings-dialog .settings-info-table tbody th { width:170px; white-space:nowrap; color:var(--muted); font-weight:600; }
+#settings-dialog .ai-diag-table td span[data-state="ok"] { color:#2ea043; }
+#settings-dialog .ai-diag-table td span[data-state="error"] { color:var(--danger); }
+#settings-dialog .ai-template-list { border:1px solid var(--border); border-radius:6px; overflow:hidden; }
+#settings-dialog .ai-template-head,#settings-dialog .ai-template-row { display:grid; grid-template-columns:minmax(180px,1fr) 80px 80px 60px 150px; gap:8px; align-items:center; padding:7px 10px; }
+#settings-dialog .ai-template-head { background:var(--soft); color:var(--muted); font-size:11.5px; font-weight:600; }
+#settings-dialog .ai-template-row { border-top:1px solid var(--border); font-size:12px; }
+#settings-dialog .ai-template-main { display:grid; grid-template-columns:minmax(180px,1fr) 80px 80px 60px; gap:8px; align-items:center; text-align:left; border:0; background:transparent; padding:0; min-width:0; }
+#settings-dialog .ai-template-main strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#settings-dialog .ai-template-row > button:not(.ai-template-main) { padding:3px 7px; border:1px solid var(--border); border-radius:4px; font-size:11.5px; }
+#settings-dialog .ai-template-files { padding:8px 12px; border-top:1px dashed var(--border); }
+#settings-dialog .ai-template-main { grid-column:1/5; }
+#settings-dialog .ai-template-actions { display:flex; gap:5px; justify-content:flex-end; }
+#docx-view .docx-pages.docx-spread { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); align-items:start; gap:18px; padding:18px; width:100%; box-sizing:border-box; }
+#docx-view .docx-pages.docx-spread .docx-page { width:100%; min-width:0; padding:32px 30px; }
+#docx-view .docx-pages.docx-spread .docx-page-inner { overflow-wrap:anywhere; }
+#docx-view.docx-hand { cursor:grab; user-select:none; }
+#docx-view.docx-hand:active { cursor:grabbing; }
+#docx-view.docx-hand .docx-page { user-select:none; }
+.aux-docx-preset { height:26px; max-width:110px; font-size:12px; }
+.aux-toolbar .aux-active { color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,transparent); }
+/* v0.3.3 PDF tools live in the top document toolbar, centered. */
+#pdf-view .mdre-pdf-hud { display:none !important; }
+#doc-toolbar .aux-pdf-controls { display:flex; align-items:center; justify-content:center; gap:4px; flex:1 1 auto; min-width:0; }
+#doc-toolbar .aux-pdf-page { min-width:48px; text-align:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+#doc-toolbar .aux-pdf-preset { height:26px; max-width:110px; font-size:12px; }
+#doc-toolbar .aux-active { color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,transparent); }
+/* v0.3.3：显式列位置，侧栏标题隐藏时 AI 顶部信息条不能被网格自动放入错误列。 */
+.tabs-bar > #sidebar-title { grid-column:1; }
+.tabs-bar > #tabs { grid-column:2; }
+.tabs-bar > #ai-header-slot { grid-column:3; }
+
+/* v0.3.4：移除顶部文档标签栏，渲染区上移到原区域；侧栏标题回归侧栏顶部。 */
+#outline-panel > #sidebar-title { display:flex; align-items:center; width:100%; flex:0 0 38px; height:38px; padding:0; border-right:0; border-bottom:1px solid var(--border); font-size:12px; font-weight:600; color:var(--muted); }
+#outline-panel > #sidebar-title .sidebar-actions { flex:1; padding:2px 4px; border:0; justify-content:space-around; }
+.opened-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 6px 4px; }
+.opened-head > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.opened-head .icon-button { width:24px; height:24px; flex:0 0 24px; color:var(--muted); }
+.opened-head .icon-button:hover { color:var(--text); }
+.opened-head .icon-button svg { width:16px; height:16px; }
+.opened-row { display:flex; align-items:center; gap:1px; min-width:0; border-radius:4px; }
+.opened-row:hover { background:var(--hover); }
+.opened-row.active { background:var(--selection); }
+.opened-item { flex:1 1 auto; min-width:0; width:auto; padding:5px 6px; text-align:left; }
+.opened-item:hover, .opened-item.active { background:transparent; }
+.opened-item.active { color:var(--text); }
+.opened-state { flex:0 0 auto; min-width:8px; margin-left:auto; padding-left:4px; font-size:9px; color:var(--accent); }
+.opened-close { flex:0 0 24px; width:24px; height:24px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:4px; color:var(--muted); opacity:.65; }
+.opened-close:hover { opacity:1; background:var(--hover); color:var(--text); }
+.opened-close svg { width:14px; height:14px; }
+
+/* v0.3.4：已打开文档区常驻于文件列表/图片管理/大纲导航下方；“文件列表”激活时与文件树按拖动比例共分高度。 */
+#files-view { display:flex; flex-direction:column; flex:var(--files-fr,60) 1 0; min-height:72px; overflow:hidden; padding:0 4px; }
+#files-view[hidden] { display:none!important; }
+#folder-files { flex:1 1 0; }
+#outline-panel > #file-list-divider { display:none; flex:0 0 6px; }
+#outline-panel.files-active > #file-list-divider { display:block; }
+#outline-panel.files-active > #opened-files { flex:var(--opened-fr,40) 1 0; min-height:72px; }
+#outline-panel:not(.files-active) > #opened-files { flex:0 0 38%; min-height:84px; border-top:1px solid var(--border); }
+#opened-files { display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+#opened-files > #open-documents { flex:1 1 0; min-height:0; overflow:auto; padding:0 4px 4px; }
+
+/* v0.3.4：AI 状态条位于面板内部；保留左侧主分界线，删除“就绪”左边多余的独立竖线，让顶边横线接回分界线。 */
+#ai-panel > #ai-header-slot { display:flex; align-items:center; gap:6px; width:calc(100% + 7px)!important; max-width:none!important; margin-left:-7px; flex:0 0 38px; height:38px; padding:0 7px 0 19px; border-left:0; border-bottom:1px solid var(--border); min-width:0; }
+body:not(.ai-open) #ai-header-slot { display:none; }
+
+/* v0.3.4：右下角模式二级菜单贴着触发按钮向上展开，独立层叠，避免被状态栏或内容遮挡。 */
+#status { overflow:visible; z-index:140; }
+#mode-picker { position:relative; }
+#mode-picker > .dropdown-popup { position:absolute; left:auto!important; right:0; top:auto!important; bottom:calc(100% + 5px); z-index:180; min-width:168px; }
+
+/* 第二轮反馈：窗口标题相对整个窗口居中；顶栏左/中/右统一为38px。 */
+#titlebar { position:relative; }
+#outline-panel > #sidebar-title { height:38px; flex-basis:38px; }
+/* 第四轮：侧栏随界面缩放，但顶部标题行反向抵消，视觉高度始终固定38px，与未缩放的正文标题行同线对齐。 */
+#outline-panel > #sidebar-title { height:calc(38px * var(--ui-scale-inv,1)); flex-basis:calc(38px * var(--ui-scale-inv,1)); }
+/* 三枚图标保留原有轻量尺度但裁掉空 SVG：30px按钮、28px SVG，路径约21px视觉内容，居中不溢出、不明显偏大。 */
+#outline-panel > #sidebar-title .sidebar-actions { align-items:center; height:100%; padding:0; overflow:hidden; }
+#outline-panel > #sidebar-title .sidebar-actions .icon-button { width:calc(30px * var(--ui-scale-inv,1)); height:calc(30px * var(--ui-scale-inv,1)); flex:0 0 calc(30px * var(--ui-scale-inv,1)); padding:0; display:inline-flex; align-items:center; justify-content:center; }
+#outline-panel > #sidebar-title .sidebar-actions .icon-button svg { width:calc(28px * var(--ui-scale-inv,1)); height:calc(28px * var(--ui-scale-inv,1)); transform:none; }
+/* 三个页签共享固定高度的“已打开文档”，切换时只让上方内容做原位淡入淡出。 */
+#outline-panel > #opened-files,
+#outline-panel.files-active > #opened-files,
+#outline-panel:not(.files-active) > #opened-files { flex:0 0 var(--opened-height,40%); min-height:84px; }
+#outline-panel > #files-view { flex:1 1 0; min-height:72px; }
+/* 视图模式菜单锚定在状态栏按钮上方并右对齐，窄窗/放大界面不再被窗口右侧裁切。 */
+#view-picker { position:relative; }
+#view-picker > .dropdown-popup { position:absolute; left:auto!important; right:0; top:auto!important; bottom:calc(100% + 6px)!important; z-index:190; min-width:190px; width:max-content; max-width:calc(100vw / var(--ui-scale) - 16px); white-space:nowrap; }
+
+/* 第三轮反馈2：TeX 与代码页共用紧凑标题行。源码工具在竖线左侧，PDF 查看器原右下角控件在竖线右侧。 */
+#aux-pane.aux-tex-mode > .pane-title.compact-title-row { display:flex; }
+#aux-pane.aux-tex-mode > .pane-title.compact-title-row > #doc-toolbar { justify-content:flex-start; overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+#aux-pane.aux-tex-mode .aux-tex-toolbar { width:auto; min-width:max-content; margin-left:auto; padding:0; border:0; background:transparent; justify-content:flex-start; gap:6px; }
+.compact-title-row .aux-tex-toolbar > .aux-toolbar-group { flex:0 0 auto; gap:4px; }
+.compact-title-row .aux-tex-toolbar > .aux-toolbar-group:first-child .aux-primary-icon { width:28px; height:28px; }
+.compact-title-row .aux-tex-toolbar .aux-icon-button { width:26px; height:28px; }
+.compact-title-row .aux-tex-toolbar .aux-tex-engine { height:26px; max-width:92px; }
+.compact-title-row .aux-tex-toolbar .aux-tex-flag { gap:3px; font-size:11px; }
+.aux-tex-pending { display:inline-flex; align-items:center; height:20px; padding:0 6px; border-radius:9px; background:color-mix(in srgb, #c88616 16%, transparent); color:#a36508; font-size:10px; line-height:1; white-space:nowrap; flex:0 0 auto; }
+.aux-tex-pending[hidden] { display:none; }
+.compact-title-row .aux-tex-toolbar .aux-primary-icon.has-pending { box-shadow:0 0 0 2px color-mix(in srgb, #e6a23c 45%, transparent); }
+.aux-tex-section-divider { width:2px; height:24px; align-self:center; flex:0 0 2px; margin:0 3px; border-radius:1px; background:color-mix(in srgb, var(--text) 42%, transparent); }
+/* 搬入标题行的 PDF HUD 采用行内紧凑格式；它不再位于查看器主题变量作用域内，所需颜色变量在宿主上补齐。 */
+.compact-title-row .aux-tex-pdf-group { gap:4px; }
+.compact-title-row .aux-tex-pdf-group > .mdre-pdf-hud { position:static; inset:auto; z-index:auto; display:flex; flex-wrap:nowrap; align-items:center; justify-content:flex-start; gap:2px; max-width:none; padding:0; border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--text); line-height:1; --mdre-pdf-bg:var(--surface); --mdre-pdf-border:var(--border); --mdre-pdf-accent:var(--accent); --mdre-pdf-hover:var(--hover); --mdre-pdf-muted:var(--muted); --mdre-pdf-shadow:none; }
+.compact-title-row .aux-tex-pdf-group > .mdre-pdf-hud[hidden] { display:none; }
+.compact-title-row .aux-tex-pdf-group .mdre-pdf-tool-separator { display:none; }
+
+/* 第二轮反馈：除 TeX 外所有辅助文件使用统一紧凑标题行；原有动作与视图按钮并入页面标题右侧。 */
+#panes .pane-title.compact-title-row { height:38px; gap:7px; padding:0 8px 0 15px; border-bottom:1px solid var(--border); background:var(--surface); color:var(--muted); font-size:11px; user-select:none; }
+#render-pane.compact-pane { grid-column:2 / -1; }
+#render-pane.compact-pane > .pane-title > #preview-state { display:none; }
+.compact-title-row > #code-title,.compact-title-row > #render-title,.compact-title-row > #aux-title { min-width:0; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-size:12px; font-weight:500; }
+.compact-title-row > #code-language,.compact-title-row > #preview-state,.compact-title-row > #aux-state { flex:0 1 auto; width:auto; min-width:0; margin-left:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:11px; font-weight:400; }
+.compact-title-row > #doc-toolbar { flex:0 1 auto; width:auto; min-width:0; margin-left:auto; padding:0; gap:4px; justify-content:flex-end; align-items:center; overflow:hidden; }
+.compact-title-row > #doc-toolbar .aux-icon-button { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; border-radius:4px; }
+.compact-title-row > #doc-toolbar .aux-icon-button svg { width:17px; height:17px; opacity:1; }
+.compact-title-row > #doc-toolbar .mdre-csv-toolbar { display:flex; flex:0 0 auto; flex-wrap:nowrap; align-items:center; gap:4px; padding:0; border:0; background:transparent; }
+.compact-title-row > #doc-toolbar .mdre-csv-button { height:26px; padding:0 8px; white-space:nowrap; }
+.compact-title-row > .view-tools { display:flex; flex:0 0 auto; flex-direction:row; align-items:center; height:auto; margin-left:0; padding:0 0 0 5px; gap:0; border-left:1px solid var(--border); border-right:0; }
+.compact-title-row > .view-tools > .tool-group-label { display:none; }
+.compact-title-row > .view-tools > button { width:28px; height:28px; }
+.compact-title-row > .view-tools > button svg { width:17px; height:17px; opacity:1; }
+/* 图片原有右下角完整控制组放进标题行后使用行内格式，不再悬浮/遮挡内容。 */
+.compact-title-row .mdre-image-hud { position:static; inset:auto; transform:none; display:flex; align-items:center; gap:2px; padding:0 2px; border:0; border-radius:0; background:transparent; box-shadow:none; color:var(--text); font-size:12px; line-height:1; overflow:visible; --mdre-image-hover:var(--hover); --mdre-image-accent:var(--accent); }
+.compact-title-row .mdre-image-hud[hidden] { display:none; }
+#status { overflow:visible; }
+#status #error { display:block; flex:0 1 auto; min-width:0; max-width:min(18vw,230px); margin:0; padding:0 0 0 7px; border:0; border-left:1px solid var(--border); color:var(--danger); font-size:11px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; align-self:center; }
+#status #error:empty { display:none; }
+#status:has(#error:not(:empty)) #status-path { max-width:15%; }
+#status:has(#error:not(:empty)) #status-text { max-width:19%; }
+@media(max-width:1050px) { #status #error { max-width:13vw; } #status:has(#error:not(:empty)) #status-path { max-width:12%; } #status:has(#error:not(:empty)) #status-text { max-width:15%; } }

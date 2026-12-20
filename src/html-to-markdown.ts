@@ -1,4 +1,4 @@
-// 剪贴板 HTML → Markdown 转换与白名单清洗（MDRE 0.2.5「剪贴板与轻量互通」）。
+// 剪贴板 HTML → Markdown 转换与白名单清洗（MarkFlow AW 0.2.5「剪贴板与轻量互通」）。
 // 纯函数模块：只依赖浏览器 DOM（DOMParser），不读取 env、文档会话或 Tauri 能力。
 // 图片无法同步落盘，因此转换结果用唯一占位符标记 data URI / 本地图片，由调用方
 // 异步存入全局图片库后替换；HTTPS 图片按规划直接保留链接。
@@ -30,7 +30,7 @@ export type HtmlConversion = {
 };
 
 const BR_MARK = '\u0000BR\u0000';
-const IMAGE_TOKEN = (index: number) => `\u0002MDREIMG${index}\u0002`;
+const IMAGE_TOKEN = (index: number) => `\u0002MarkFlow AWIMG${index}\u0002`;
 
 // 危险/无意义元素：整棵子树丢弃（脚本、嵌入内容、样式与 Word 导出用的元数据容器）。
 const DROP_TAGS = new Set([
@@ -485,7 +485,7 @@ function renderList(element: Element, ctx: Context, indent: string): string {
     const parts = listItemParts(child, ctx);
     const task = taskPrefix(child);
     let first = task.prefix + parts.first;
-    // MDRE 富文本副本用 ☑/☐ 表示任务清单，粘贴回来时还原为 [x]/[ ]。
+    // MarkFlow AW 富文本副本用 ☑/☐ 表示任务清单，粘贴回来时还原为 [x]/[ ]。
     if (!task.prefix) {
       const marker = /^\s*([☐☑☒✓✔□■])\s*/u.exec(first);
       if (marker) first = (/[☑☒✓✔■]/u.test(marker[1]) ? '[x] ' : '[ ] ') + first.slice(marker[0].length);

@@ -1,4 +1,4 @@
-// MDRE 0.2.5：纯 TypeScript ZIP 写入（可分享副本用）。
+// MarkFlow AW 0.2.5：纯 TypeScript ZIP 写入（可分享副本用）。
 // 优先 CompressionStream('deflate-raw') 压缩，不可用或压缩收益为负时使用 store（不压缩）。
 // 文件名为 UTF-8 并置通用位 11；中央目录、CRC32 与本地头按 ZIP 规范写入。
 

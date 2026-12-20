@@ -1,0 +1,251 @@
+/*
+ * Styles for the shared image viewer (src/image).
+ *
+ * The module owns these class names; the host imports this file once and is
+ * responsible for giving the host container a definite size. Theme colors come
+ * from the host CSS custom properties (`--surface` / `--background`,
+ * `--border`, `--text`, `--muted`, `--hover`, `--accent`). Every viewer level
+ * property can be overridden through the `--mdre-image-*` variables below;
+ * the file contains no literal colors of its own.
+ */
+
+.mdre-image-host {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+
+.mdre-image-viewer {
+  --mdre-image-fg: var(--text, CanvasText);
+  --mdre-image-bg: var(--surface, var(--background, Canvas));
+  --mdre-image-border: var(--border, GrayText);
+  --mdre-image-accent: var(--accent, Highlight);
+  --mdre-image-hover: var(--hover, color-mix(in srgb, currentColor 12%, transparent));
+  --mdre-image-muted: var(--muted, GrayText);
+  --mdre-image-shadow: 0 1px 3px color-mix(in srgb, currentColor 16%, transparent),
+    0 6px 18px color-mix(in srgb, currentColor 8%, transparent);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--mdre-image-fg);
+  background: var(--mdre-image-bg);
+  font-size: 12px;
+}
+
+.mdre-image-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.mdre-image-viewer.is-pannable .mdre-image-viewport {
+  cursor: grab;
+}
+
+.mdre-image-viewer.is-dragging .mdre-image-viewport {
+  cursor: grabbing;
+}
+
+.mdre-image-stage {
+  position: absolute;
+  transform-origin: center center;
+}
+
+.mdre-image-content {
+  position: absolute;
+  display: block;
+  max-width: none;
+  transform-origin: center center;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Floating zoom / fit / rotate controls, bottom right. */
+.mdre-image-hud {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border: 1px solid var(--mdre-image-border);
+  border-radius: 8px;
+  background: var(--mdre-image-bg);
+  box-shadow: var(--mdre-image-shadow);
+  user-select: none;
+  line-height: 1;
+}
+
+.mdre-image-hud[hidden] {
+  display: none;
+}
+
+.mdre-image-zoom-value {
+  min-width: 48px;
+  padding: 0 2px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.mdre-image-button,
+.mdre-image-text-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mdre-image-button {
+  width: 24px;
+  font-size: 16px;
+}
+
+.mdre-image-text-button {
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
+.mdre-image-text-button + .mdre-image-text-button,
+.mdre-image-button + .mdre-image-text-button,
+.mdre-image-text-button + .mdre-image-button {
+  margin-left: 2px;
+}
+
+.mdre-image-button:hover:not(:disabled),
+.mdre-image-text-button:hover:not(:disabled) {
+  background: var(--mdre-image-hover);
+}
+
+.mdre-image-button:disabled,
+.mdre-image-text-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mdre-image-text-button.is-active {
+  background: var(--mdre-image-hover);
+  color: var(--mdre-image-accent);
+  font-weight: 600;
+}
+
+.mdre-image-button:focus-visible,
+.mdre-image-text-button:focus-visible {
+  outline: 2px solid var(--mdre-image-accent);
+  outline-offset: 1px;
+}
+
+/* "Drag to pan" hint shown at high zoom. */
+.mdre-image-hint {
+  position: absolute;
+  right: 16px;
+  bottom: 60px;
+  z-index: 5;
+  padding: 4px 10px;
+  border: 1px solid var(--mdre-image-border);
+  border-radius: 999px;
+  background: var(--mdre-image-bg);
+  box-shadow: var(--mdre-image-shadow);
+  color: var(--mdre-image-muted);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.mdre-image-hint[hidden] {
+  display: none;
+}
+
+/* Large image performance warning banner. */
+.mdre-image-warning {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 5;
+  max-width: min(560px, 84%);
+  padding: 6px 12px;
+  border: 1px solid var(--mdre-image-border);
+  border-radius: 8px;
+  background: var(--mdre-image-bg);
+  box-shadow: var(--mdre-image-shadow);
+  color: var(--mdre-image-muted);
+  text-align: center;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.mdre-image-warning[hidden] {
+  display: none;
+}
+
+/* Loading / error overlay. */
+.mdre-image-status {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 150px;
+  max-width: min(440px, 82%);
+  padding: 18px 20px;
+  border: 1px solid var(--mdre-image-border);
+  border-radius: 10px;
+  background: var(--mdre-image-bg);
+  box-shadow: var(--mdre-image-shadow);
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.mdre-image-status[hidden] {
+  display: none;
+}
+
+.mdre-image-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid color-mix(in srgb, currentColor 22%, transparent);
+  border-top-color: var(--mdre-image-accent);
+  border-radius: 50%;
+  animation: mdre-image-spin 900ms linear infinite;
+}
+
+.mdre-image-status.is-error .mdre-image-spinner {
+  display: none;
+}
+
+.mdre-image-status-text {
+  font-weight: 600;
+}
+
+.mdre-image-status-detail {
+  color: var(--mdre-image-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mdre-image-status-detail[hidden] {
+  display: none;
+}
+
+@keyframes mdre-image-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mdre-image-spinner {
+    animation: none;
+  }
+}

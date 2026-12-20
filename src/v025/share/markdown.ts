@@ -1,4 +1,4 @@
-// MDRE 0.2.5：图片目标改写工具（可分享副本用）。
+// MarkFlow AW 0.2.5：图片目标改写工具（可分享副本用）。
 // 只处理 `![alt](target "title")` 形态；宽度后缀 `{w:…}` 不在图片 atom 区域内，无需处理。
 
 export function encodeMarkdownDestination(value: string): string {

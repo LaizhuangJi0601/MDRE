@@ -20,8 +20,8 @@ export function setupUpdateIndicator(options: Options) {
   const setDot = (on: boolean) => { button.dataset.update = on ? 'true' : 'false'; };
   const paintVersion = (value: string) => {
     const version = value.trim();
-    button.textContent = version ? `MDRE v${version}` : 'MDRE';
-    button.title = version ? `MDRE v${version} · ${t('检查版本更新')}` : t('检查版本更新');
+    button.textContent = version ? `MarkFlow AW v${version}` : 'MarkFlow AW';
+    button.title = version ? `MarkFlow AW v${version} · ${t('检查版本更新')}` : t('检查版本更新');
   };
   const check = async () => {
     try {

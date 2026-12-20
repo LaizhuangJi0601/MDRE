@@ -1,0 +1,211 @@
+/*
+ * Styles for the shared read-only notebook renderer (src/notebook).
+ *
+ * The host imports this file once (optional) and gives the host element a
+ * definite height/overflow. Colors come from the host CSS custom properties
+ * (`--text`, `--background`, `--surface`, `--soft`, `--border`, `--accent`,
+ * `--muted`, `--danger`, `--font-body`, `--font-mono`, `--font-size`,
+ * `--line-height`). Code token colors are provided by the host highlight.js
+ * theme; the light fallbacks below only apply when no theme rule matches.
+ */
+
+.mdre-nb-host {
+  height: 100%;
+  overflow: auto;
+  color: var(--text, #24292f);
+  background: var(--background, #ffffff);
+  font-family: var(--font-body, "Segoe UI", "Microsoft YaHei", sans-serif);
+  font-size: var(--font-size, 15px);
+  line-height: var(--line-height, 1.75);
+}
+
+.mdre-nb {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 16px clamp(14px, 4%, 48px) 64px;
+  box-sizing: border-box;
+}
+
+.mdre-nb-empty {
+  padding: 24px 0;
+  color: var(--muted, #858585);
+  font-size: 12px;
+}
+
+.mdre-nb-cell {
+  /* Long notebooks: paint only cells near the viewport; outputs/images inside them keep lazy decoding. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+  margin: 12px 0;
+}
+
+.mdre-nb-cell-code {
+  padding-left: 10px;
+  border-left: 3px solid var(--border, #e3e3e3);
+}
+
+.mdre-nb-prompt {
+  color: var(--muted, #858585);
+  font: 11px/1.6 var(--font-mono, Consolas, "Microsoft YaHei", monospace);
+  user-select: none;
+}
+
+.mdre-nb-code {
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border, #e3e3e3);
+  border-radius: 4px;
+  background: var(--soft, #fafafa);
+  font: var(--mono-size, 13px)/1.55 var(--font-mono, Consolas, "Microsoft YaHei", monospace);
+  white-space: pre;
+}
+
+.mdre-nb-code code.hljs {
+  padding: 0;
+  background: transparent;
+}
+
+.mdre-nb-outputs {
+  margin: 6px 0 0;
+  padding-left: 0;
+}
+
+.mdre-nb-output {
+  margin: 6px 0;
+}
+
+.mdre-nb-output.is-stream .mdre-nb-text {
+  padding: 4px 10px;
+  background: transparent;
+}
+
+.mdre-nb-output.is-stderr .mdre-nb-text {
+  color: var(--danger, #c42b38);
+}
+
+.mdre-nb-output.is-error .mdre-nb-text {
+  color: var(--danger, #c42b38);
+  background: color-mix(in srgb, var(--danger, #c42b38) 6%, transparent);
+}
+
+.mdre-nb-text {
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border, #e3e3e3);
+  border-radius: 4px;
+  background: var(--soft, #fafafa);
+  font: 12px/1.5 var(--font-mono, Consolas, "Microsoft YaHei", monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mdre-nb-image img {
+  max-width: 100%;
+  height: auto;
+}
+
+.mdre-nb-unknown {
+  display: inline-block;
+  padding: 3px 8px;
+  color: var(--muted, #858585);
+  border: 1px dashed var(--border, #e3e3e3);
+  border-radius: 4px;
+  font: 11px/1.5 var(--font-mono, Consolas, monospace);
+}
+
+.mdre-nb-long > summary {
+  color: var(--accent, #0078d4);
+  font: 12px/1.6 var(--font-body, sans-serif);
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ── Markdown cell content ──────────────────────────────────────────────── */
+.mdre-nb-markdown > :first-child { margin-top: 0; }
+
+.mdre-nb-markdown h1,
+.mdre-nb-markdown h2,
+.mdre-nb-markdown h3,
+.mdre-nb-markdown h4,
+.mdre-nb-markdown h5,
+.mdre-nb-markdown h6 {
+  margin: 1.1em 0 0.5em;
+  line-height: 1.35;
+  font-weight: 600;
+}
+
+.mdre-nb-markdown h1 { font-size: 1.8em; }
+.mdre-nb-markdown h2 { font-size: 1.5em; }
+.mdre-nb-markdown h3 { font-size: 1.28em; }
+.mdre-nb-markdown h4 { font-size: 1.12em; }
+.mdre-nb-markdown h5 { font-size: 1em; }
+.mdre-nb-markdown h6 { font-size: 0.95em; color: var(--muted, #858585); }
+
+.mdre-nb-markdown p { margin: 0.6em 0; }
+.mdre-nb-markdown a { color: var(--accent, #0078d4); }
+.mdre-nb-markdown img { max-width: 100%; height: auto; }
+
+.mdre-nb-markdown code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--soft, #f2f2f2);
+  font: 0.9em/1.5 var(--font-mono, Consolas, monospace);
+}
+
+.mdre-nb-markdown pre {
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--border, #e3e3e3);
+  border-radius: 4px;
+  background: var(--soft, #fafafa);
+  white-space: pre-wrap;
+}
+
+.mdre-nb-markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.mdre-nb-markdown blockquote {
+  margin: 0.8em 0;
+  padding-left: 14px;
+  color: var(--muted, #858585);
+  border-left: 3px solid var(--border, #e3e3e3);
+}
+
+.mdre-nb-markdown table {
+  width: 100%;
+  margin: 0.8em 0;
+  border-collapse: collapse;
+}
+
+.mdre-nb-markdown th,
+.mdre-nb-markdown td {
+  padding: 5px 9px;
+  border: 1px solid var(--border, #e3e3e3);
+}
+
+.mdre-nb-markdown hr {
+  margin: 1.4em 0;
+  border: 0;
+  border-top: 1px solid var(--border, #e3e3e3);
+}
+
+/* Light-theme highlight.js fallbacks: only apply when the host theme does not
+   provide its own `.hljs-*` colors (host rules are usually more specific). */
+:where(.mdre-nb-host) .hljs-keyword,
+:where(.mdre-nb-host) .hljs-selector-tag { color: var(--code-keyword, #cf222e); }
+:where(.mdre-nb-host) .hljs-string,
+:where(.mdre-nb-host) .hljs-regexp,
+:where(.mdre-nb-host) .hljs-attr { color: var(--code-string, #0a3069); }
+:where(.mdre-nb-host) .hljs-number,
+:where(.mdre-nb-host) .hljs-symbol,
+:where(.mdre-nb-host) .hljs-variable { color: var(--code-number, #0550ae); }
+:where(.mdre-nb-host) .hljs-title,
+:where(.mdre-nb-host) .hljs-built_in,
+:where(.mdre-nb-host) .hljs-type,
+:where(.mdre-nb-host) .hljs-meta { color: var(--code-function, #8250df); }
+:where(.mdre-nb-host) .hljs-comment,
+:where(.mdre-nb-host) .hljs-quote { color: var(--code-comment, #6e7781); }

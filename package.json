@@ -1,19 +1,24 @@
 {
-  "name": "mdre",
-  "version": "0.3.0",
+  "name": "markflow-aw",
+  "version": "0.3.4",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "app:build": "pnpm build && cargo build --release --manifest-path src-tauri/Cargo.toml",
-    "app": "cargo run --no-default-features --manifest-path src-tauri/Cargo.toml"
+    "test": "tsx --test 测试脚本/单元测试/*.test.ts",
+    "app:build": "node scripts/release.mjs",
+    "release": "node scripts/release.mjs",
+    "app": "cargo run --no-default-features --manifest-path src-tauri/Cargo.toml",
+    "clean:builds": "pwsh -NoLogo -NoProfile -File scripts/clean-builds.ps1 -Apply",
+    "clean:tmp": "pwsh -NoLogo -NoProfile -File scripts/clean-tmp.ps1 -Apply"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.4",
     "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.5",
     "@lezer/highlight": "^1.2.5",
@@ -21,9 +26,11 @@
     "entities": "^6.0.1",
     "highlight.js": "^11.11.1",
     "katex": "^0.16.47",
+    "mammoth": "1.13.0",
     "markdown-it": "^14.1.0",
     "mathlive": "0.111.1",
     "mermaid": "^11.12.1",
+    "pdfjs-dist": "4.10.38",
     "prosemirror-commands": "^1.7.1",
     "prosemirror-keymap": "^1.2.3",
     "prosemirror-markdown": "^1.13.8",
@@ -32,9 +39,7 @@
     "prosemirror-state": "^1.4.3",
     "prosemirror-transform": "^1.10.5",
     "prosemirror-view": "^1.41.3",
-    "@codemirror/legacy-modes": "6.5.5",
-    "mammoth": "1.13.0",
-    "pdfjs-dist": "4.10.38"
+    "xlsx": "0.18.5"
   },
   "devDependencies": {
     "@playwright/cli": "^0.1.0",

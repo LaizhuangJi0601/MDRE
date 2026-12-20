@@ -1,6 +1,6 @@
 import type { ContextItem } from '../ui/context-menu';
 
-// MDRE 0.2.5 扩展钩子层：main.ts 在完成初始化后提供环境并调用各功能模块。
+// MarkFlow AW 0.2.5 扩展钩子层：main.ts 在完成初始化后提供环境并调用各功能模块。
 // 该文件在桌面版与插件版中保持一致，平台差异通过 platform 字段与 env.invoke 表达。
 export type V025Platform = 'desktop' | 'plugin';
 export type V025Env = {
@@ -29,7 +29,7 @@ export type V025Env = {
 let current: V025Env | null = null;
 export function provideV025Env(value: V025Env) { current = value; }
 export function env(): V025Env {
-  if (!current) throw new Error('MDRE 扩展环境尚未初始化。');
+  if (!current) throw new Error('MarkFlow AW 扩展环境尚未初始化。');
   return current;
 }
 
@@ -60,7 +60,7 @@ export const documentHooks: ((doc: any, kind: 'show' | 'preview') => void)[] = [
 export function notifyDocument(doc: any, kind: 'show' | 'preview') {
   if(kind==='show')window.dispatchEvent(new Event('mdre:document-changed'));
   for (const hook of documentHooks) {
-    try { hook(doc, kind); } catch (reason) { console.error('MDRE 扩展文档钩子失败', reason); }
+    try { hook(doc, kind); } catch (reason) { console.error('MarkFlow AW 扩展文档钩子失败', reason); }
   }
 }
 

@@ -1,10 +1,10 @@
 # Third-party dependencies
 
-[Back to MDRE notices](../help/en/notices.md) · [Full license texts](许可证文本.txt)
+[Back to MarkFlow AW notices](../help/en/notices.md) · [Full license texts](许可证文本.txt)
 
 This inventory is generated from locally installed packages and the Windows Cargo metadata. It includes development, build and optional dependencies, not all of which ship with the release. In license expressions, OR marks a choice and AND requires both. Copyright and terms remain governed by the original projects.
 
-## Frontend and development tooling (209)
+## Frontend and development tooling (218)
 
 | Component | Version | License | Dependency kind |
 | --- | --- | --- | --- |
@@ -81,14 +81,18 @@ This inventory is generated from locally installed packages and the Windows Carg
 | [@types/trusted-types](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/trusted-types) | 2.0.7 | MIT | Indirect / tooling dependency |
 | [@upsetjs/venn.js](https://github.com/upsetjs/venn.js) | 2.0.0 | MIT | Indirect / tooling dependency |
 | [@xmldom/xmldom](https://github.com/xmldom/xmldom) | 0.8.15 | MIT | Indirect / tooling dependency |
+| [adler-32](http://sheetjs.com/opensource) | 1.3.1 | Apache-2.0 | Indirect / tooling dependency |
 | argparse | 1.0.10 | MIT | Indirect / tooling dependency |
 | argparse | 2.0.1 | Python-2.0 | Indirect / tooling dependency |
 | [base64-js](https://github.com/beatgammit/base64-js) | 1.5.1 | MIT | Indirect / tooling dependency |
+| [cfb](http://sheetjs.com/) | 1.2.2 | Apache-2.0 | Indirect / tooling dependency |
+| [codepage](https://sheetjs.com/) | 1.15.0 | Apache-2.0 | Indirect / tooling dependency |
 | [commander](https://github.com/tj/commander.js) | 7.2.0 | MIT | Indirect / tooling dependency |
 | [commander](https://github.com/tj/commander.js) | 8.3.0 | MIT | Indirect / tooling dependency |
 | [core-util-is](https://github.com/isaacs/core-util-is) | 1.0.3 | MIT | Indirect / tooling dependency |
 | [cose-base](https://github.com/iVis-at-Bilkent/cose-base#readme) | 1.0.3 | MIT | Indirect / tooling dependency |
 | [cose-base](https://github.com/iVis-at-Bilkent/cose-base#readme) | 2.2.0 | MIT | Indirect / tooling dependency |
+| [crc-32](https://sheetjs.com/) | 1.2.2 | Apache-2.0 | Indirect / tooling dependency |
 | [crelt](https://code.haverbeke.berlin/marijn/crelt) | 1.0.7 | MIT | Indirect / tooling dependency |
 | [cytoscape](http://js.cytoscape.org) | 3.34.3 | MIT | Indirect / tooling dependency |
 | [cytoscape-cose-bilkent](https://github.com/cytoscape/cytoscape.js-cose-bilkent) | 4.1.0 | MIT | Indirect / tooling dependency |
@@ -140,6 +144,7 @@ This inventory is generated from locally installed packages and the Windows Carg
 | [esbuild](https://github.com/evanw/esbuild) | 0.28.2 | MIT | Indirect / tooling dependency |
 | [fastdom](https://github.com/wilsonpage/fastdom) | 1.0.12 | MIT | Indirect / tooling dependency |
 | [fdir](https://github.com/thecodrr/fdir#readme) | 6.5.0 | MIT | Indirect / tooling dependency |
+| [frac](http://sheetjs.com/opensource) | 1.1.2 | Apache-2.0 | Indirect / tooling dependency |
 | [hachure-fill](https://github.com/pshihn/hachure-fill#readme) | 0.5.2 | MIT | Indirect / tooling dependency |
 | [highlight.js](https://highlightjs.org/) | 11.12.0 | BSD-3-Clause | Direct dependency |
 | [iconv-lite](https://github.com/ashtuchkin/iconv-lite) | 0.6.3 | MIT | Indirect / tooling dependency |
@@ -200,6 +205,7 @@ This inventory is generated from locally installed packages and the Windows Carg
 | setimmediate | 1.0.5 | MIT | Indirect / tooling dependency |
 | [source-map-js](https://github.com/7rulnik/source-map-js) | 1.2.2 | BSD-3-Clause | Indirect / tooling dependency |
 | [sprintf-js](https://github.com/alexei/sprintf.js) | 1.0.3 | BSD-3-Clause | Indirect / tooling dependency |
+| [ssf](http://sheetjs.com/) | 0.11.2 | Apache-2.0 | Indirect / tooling dependency |
 | [strictdom](https://github.com/wilsonpage/strictdom) | 1.0.1 | MIT | Indirect / tooling dependency |
 | [string_decoder](https://github.com/nodejs/string_decoder) | 1.1.1 | MIT | Indirect / tooling dependency |
 | [style-mod](https://code.haverbeke.berlin/marijn/style-mod) | 4.1.4 | MIT | Indirect / tooling dependency |
@@ -216,6 +222,9 @@ This inventory is generated from locally installed packages and the Windows Carg
 | [uuid](https://github.com/uuidjs/uuid) | 14.0.2 | MIT | Indirect / tooling dependency |
 | [vite](https://vite.dev) | 7.3.7 | MIT | Direct development dependency |
 | [w3c-keyname](https://github.com/marijnh/w3c-keyname#readme) | 2.2.8 | MIT | Indirect / tooling dependency |
+| [wmf](https://sheetjs.com/) | 1.0.2 | Apache-2.0 | Indirect / tooling dependency |
+| [word](https://wordjs.com/) | 0.3.0 | Apache-2.0 | Indirect / tooling dependency |
+| [xlsx](https://sheetjs.com/) | 0.18.5 | Apache-2.0 | Direct dependency |
 | [xmlbuilder](http://github.com/oozcitak/xmlbuilder-js) | 10.1.1 | MIT | Indirect / tooling dependency |
 
 ## Rust and build dependencies (451)

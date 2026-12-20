@@ -1,7 +1,7 @@
-// MDRE 0.3.0：桌面版检查更新与便携 EXE 自替换。
+// MarkFlow AW 0.3.1：桌面版检查更新与便携 EXE 自替换。
 // 契约（由主界面接线）：
 // - check_latest_release(app) -> UpdateCheck：请求 GitHub Releases latest，比较当前版本。
-// - download_update(app, asset_url, sha_url, version) -> StagedUpdate：下载 mdre.exe、校验 SHA-256、替换当前 EXE（旧文件改名 .old）。
+// - download_update(app, asset_url, sha_url, version) -> StagedUpdate：下载 MarkFlowAW.exe、校验 SHA-256、替换当前 EXE（旧文件改名 .old）。
 // - restart_after_update(app)：延迟重启到新 EXE；带单实例插件时不能立即启动新进程。
 // - cleanup_stale_update()：启动后清理上次替换留下的 .old 文件。
 // 网络全部走系统 WinHTTP（自动使用系统代理），SHA-256 由 BCrypt 计算，不引入额外 crate。
@@ -26,7 +26,9 @@ use windows::Win32::Security::Cryptography::{
 
 const RELEASES_API: &str = "https://api.github.com/repos/LaizhuangJi0601/MDRE/releases/latest";
 const RELEASES_PAGE: &str = "https://github.com/LaizhuangJi0601/MDRE/releases";
-const EXE_ASSET: &str = "mdre.exe";
+const EXE_ASSET: &str = "MarkFlowAW.exe";
+// 0.3.1 之前 Release 里的资产名仍是 mdre.exe；检查更新/校验时作为兼容回退。
+const LEGACY_EXE_ASSET: &str = "mdre.exe";
 const CHECKSUM_ASSET: &str = "SHA256SUMS.txt";
 const UPDATE_DIR: &str = "updates";
 const API_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -100,7 +102,7 @@ fn http_get(url: &str, headers: &[(&str, &str)], max_bytes: u64) -> Result<Vec<u
     let header_text: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
     let header_wide = wide(&header_text);
     unsafe {
-        let session = HttpHandle(WinHttpOpen(w!("MDRE-updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        let session = HttpHandle(WinHttpOpen(w!("MarkFlowAW-updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
         if session.0.is_null() { return Err("无法初始化 WinHTTP 会话".into()); }
         WinHttpSetTimeouts(session.0, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS, HTTP_TIMEOUT_MS)
             .map_err(|error| http_error("设置网络超时", error))?;
@@ -272,7 +274,8 @@ fn expected_sha256(text: &str, file_name: &str) -> Option<String> {
     })
 }
 
-// 解析 GitHub release JSON；缺少 mdre.exe / SHA256SUMS.txt 时仍返回结果，前端可回退到打开发布页。
+// 解析 GitHub release JSON；缺少 MarkFlowAW.exe（兼容旧名 mdre.exe）/ SHA256SUMS.txt 时仍返回结果，
+// 前端可回退到打开发布页。
 fn parse_release(text: &str, current_version: &str) -> Result<UpdateCheck, String> {
     let value: serde_json::Value = serde_json::from_str(text).map_err(|error| format!("解析 GitHub 发布信息失败：{error}"))?;
     let tag = value.get("tag_name").and_then(|item| item.as_str()).ok_or("GitHub 发布信息缺少版本标签")?;
@@ -281,6 +284,8 @@ fn parse_release(text: &str, current_version: &str) -> Result<UpdateCheck, Strin
         .ok_or_else(|| format!("无法比较版本号：{current_version}"))?;
     let mut asset_url = String::new();
     let mut asset_size = 0u64;
+    let mut legacy_url = String::new();
+    let mut legacy_size = 0u64;
     let mut sha256_url = String::new();
     for asset in value.get("assets").and_then(|item| item.as_array()).into_iter().flatten() {
         let Some(name) = asset.get("name").and_then(|item| item.as_str()) else { continue; };
@@ -288,9 +293,17 @@ fn parse_release(text: &str, current_version: &str) -> Result<UpdateCheck, Strin
         if name.eq_ignore_ascii_case(EXE_ASSET) {
             asset_url = url.to_string();
             asset_size = asset.get("size").and_then(|item| item.as_u64()).unwrap_or(0);
+        } else if name.eq_ignore_ascii_case(LEGACY_EXE_ASSET) {
+            legacy_url = url.to_string();
+            legacy_size = asset.get("size").and_then(|item| item.as_u64()).unwrap_or(0);
         } else if name.eq_ignore_ascii_case(CHECKSUM_ASSET) {
             sha256_url = url.to_string();
         }
+    }
+    // 新资产名优先；0.3.1 之前的 Release 仍用 mdre.exe。
+    if asset_url.is_empty() && !legacy_url.is_empty() {
+        asset_url = legacy_url;
+        asset_size = legacy_size;
     }
     Ok(UpdateCheck {
         current_version: current_version.to_string(),
@@ -397,7 +410,8 @@ fn download_update_blocking(app: &tauri::AppHandle, asset_url: &str, sha_url: &s
         let checksums = http_get(sha_url, &[], CHECKSUMS_MAX_BYTES)?;
         let checksums = String::from_utf8(checksums).map_err(|_| "SHA256SUMS.txt 不是 UTF-8 文件".to_string())?;
         let expected = expected_sha256(&checksums, EXE_ASSET)
-            .ok_or_else(|| "SHA256SUMS.txt 中没有 mdre.exe 的 SHA-256 记录".to_string())?;
+            .or_else(|| expected_sha256(&checksums, LEGACY_EXE_ASSET))
+            .ok_or_else(|| "SHA256SUMS.txt 中没有 MarkFlowAW.exe 的 SHA-256 记录".to_string())?;
         let bytes = http_get(asset_url, &[], UPDATE_MAX_BYTES)?;
         let actual = sha256_bytes(&bytes)?;
         if !actual.eq_ignore_ascii_case(&expected) {
@@ -517,18 +531,24 @@ mod tests {
 
     #[test]
     fn checksums_parse_common_formats() {
-        let text = "# 注释\r\n\
-            BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  mdre.exe\r\n\
-            0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *mdre-vscode-0.3.0.vsix\r\n\
-            短行  mdre.exe\r\n";
-        let records = parse_checksums(text);
-        assert_eq!(records.len(), 2);
-        assert_eq!(expected_sha256(text, "MDRE.EXE").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(expected_sha256(text, "mdre-vscode-0.3.0.vsix").unwrap(), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-        assert!(expected_sha256(text, "other.exe").is_none());
+        let legacy_hash = "c".repeat(64);
+        let text = format!(
+            "# 注释\r\n\
+             BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD  MarkFlowAW.exe\r\n\
+             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef *MarkFlowAW-vscode-0.3.1.vsix\r\n\
+             {legacy_hash}  mdre.exe\r\n\
+             短行  MarkFlowAW.exe\r\n"
+        );
+        let records = parse_checksums(&text);
+        assert_eq!(records.len(), 3);
+        assert_eq!(expected_sha256(&text, "MarkFlowAW.EXE").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        // 0.3.1 之前的 SHA256SUMS 仍写 mdre.exe，下载校验时需要兼容。
+        assert_eq!(expected_sha256(&text, LEGACY_EXE_ASSET).unwrap(), legacy_hash);
+        assert_eq!(expected_sha256(&text, "MarkFlowAW-vscode-0.3.1.vsix").unwrap(), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        assert!(expected_sha256(&text, "other.exe").is_none());
         // 文件名带子目录时按最后一段匹配。
-        let nested = format!("{}  dist/mdre.exe\n", "a".repeat(64));
-        assert_eq!(expected_sha256(&nested, "mdre.exe").unwrap(), "a".repeat(64));
+        let nested = format!("{}  dist/MarkFlowAW.exe\n", "a".repeat(64));
+        assert_eq!(expected_sha256(&nested, "MarkFlowAW.exe").unwrap(), "a".repeat(64));
     }
 
     #[test]
@@ -549,7 +569,7 @@ mod tests {
             "html_url": "https://github.com/LaizhuangJi0601/MDRE/releases/tag/v0.3.0",
             "published_at": "2026-01-01T00:00:00Z",
             "assets": [
-                {"name": "mdre.exe", "size": 12345, "browser_download_url": "https://github.com/LaizhuangJi0601/MDRE/releases/download/v0.3.0/mdre.exe"},
+                {"name": "MarkFlowAW.exe", "size": 12345, "browser_download_url": "https://github.com/LaizhuangJi0601/MDRE/releases/download/v0.3.0/MarkFlowAW.exe"},
                 {"name": "SHA256SUMS.txt", "size": 80, "browser_download_url": "https://github.com/LaizhuangJi0601/MDRE/releases/download/v0.3.0/SHA256SUMS.txt"}
             ]
         }"#;
@@ -559,12 +579,31 @@ mod tests {
         assert_eq!(check.tag, "v0.3.0");
         assert_eq!(check.notes, "更新说明");
         assert_eq!(check.asset_size, 12345);
-        assert!(check.asset_url.ends_with("/mdre.exe"));
+        assert!(check.asset_url.ends_with("/MarkFlowAW.exe"));
         assert!(check.sha256_url.ends_with("/SHA256SUMS.txt"));
         assert!(check.update_available);
 
         let current = parse_release(json, "0.3.0").expect("同版本应可解析");
         assert!(!current.update_available);
+
+        // 0.3.1 之前的 Release 只有 mdre.exe：回退使用旧资产名。
+        let legacy = r#"{
+            "tag_name": "v0.3.0",
+            "assets": [
+                {"name": "mdre.exe", "size": 999, "browser_download_url": "https://github.com/LaizhuangJi0601/MDRE/releases/download/v0.3.0/mdre.exe"},
+                {"name": "SHA256SUMS.txt", "size": 80, "browser_download_url": "https://github.com/LaizhuangJi0601/MDRE/releases/download/v0.3.0/SHA256SUMS.txt"}
+            ]
+        }"#;
+        let legacy = parse_release(legacy, "0.2.7").expect("旧资产名应可解析");
+        assert_eq!(legacy.asset_size, 999);
+        assert!(legacy.asset_url.ends_with("/mdre.exe"));
+        // 同时存在时优先新资产名。
+        let both = r#"{"tag_name":"v0.3.0","assets":[
+            {"name":"mdre.exe","size":1,"browser_download_url":"https://github.com/x/mdre.exe"},
+            {"name":"MarkFlowAW.exe","size":2,"browser_download_url":"https://github.com/x/MarkFlowAW.exe"}]}"#;
+        let both = parse_release(both, "0.2.7").expect("双资产应可解析");
+        assert_eq!(both.asset_size, 2);
+        assert!(both.asset_url.ends_with("/MarkFlowAW.exe"));
 
         // 缺少资产时仍返回信息，由前端回退到打开发布页。
         let bare = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/LaizhuangJi0601/MDRE/releases/tag/v0.3.0"}"#;
@@ -577,10 +616,10 @@ mod tests {
 
     #[test]
     fn download_urls_require_https() {
-        assert!(validate_download_url("https://github.com/a/mdre.exe").is_ok());
-        assert!(validate_download_url("http://github.com/a/mdre.exe").is_err());
-        assert!(validate_download_url("file:///C:/mdre.exe").is_err());
-        assert!(validate_download_url("https://user:pass@github.com/a/mdre.exe").is_err());
+        assert!(validate_download_url("https://github.com/a/MarkFlowAW.exe").is_ok());
+        assert!(validate_download_url("http://github.com/a/MarkFlowAW.exe").is_err());
+        assert!(validate_download_url("file:///C:/MarkFlowAW.exe").is_err());
+        assert!(validate_download_url("https://user:pass@github.com/a/MarkFlowAW.exe").is_err());
         assert!(validate_download_url("not a url").is_err());
     }
 
@@ -601,48 +640,48 @@ mod tests {
     #[test]
     fn executable_replacement_swaps_and_keeps_old() {
         let root = TempDir::new("replace");
-        let exe = root.0.join("MDRE.exe");
-        let staged = root.0.join("staged").join("mdre.exe");
+        let exe = root.0.join("MarkFlowAW.exe");
+        let staged = root.0.join("staged").join("MarkFlowAW.exe");
         std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&staged, b"new").unwrap();
         replace_executable(&exe, &staged).expect("替换应成功");
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert_eq!(std::fs::read(root.0.join("MDRE.exe.old")).unwrap(), b"old");
-        assert!(!root.0.join("MDRE.exe.new").exists());
+        assert_eq!(std::fs::read(root.0.join("MarkFlowAW.exe.old")).unwrap(), b"old");
+        assert!(!root.0.join("MarkFlowAW.exe.new").exists());
         // 第二次替换先清理上一次的 .old。
         std::fs::write(&staged, b"newer").unwrap();
         replace_executable(&exe, &staged).expect("再次替换应成功");
         assert_eq!(std::fs::read(&exe).unwrap(), b"newer");
-        assert_eq!(std::fs::read(root.0.join("MDRE.exe.old")).unwrap(), b"new");
+        assert_eq!(std::fs::read(root.0.join("MarkFlowAW.exe.old")).unwrap(), b"new");
     }
 
     #[test]
     fn executable_replacement_keeps_original_on_failure() {
         let root = TempDir::new("missing");
-        let exe = root.0.join("MDRE.exe");
+        let exe = root.0.join("MarkFlowAW.exe");
         std::fs::write(&exe, b"old").unwrap();
-        let error = replace_executable(&exe, &root.0.join("nope").join("mdre.exe")).unwrap_err();
+        let error = replace_executable(&exe, &root.0.join("nope").join("MarkFlowAW.exe")).unwrap_err();
         assert!(error.contains("程序目录"), "错误应可读：{error}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(!root.0.join("MDRE.exe.old").exists());
-        assert!(!root.0.join("MDRE.exe.new").exists());
+        assert!(!root.0.join("MarkFlowAW.exe.old").exists());
+        assert!(!root.0.join("MarkFlowAW.exe.new").exists());
     }
 
     #[test]
     fn cleanup_removes_only_old_executables() {
         let root = TempDir::new("cleanup");
-        let old_executable = root.0.join("MDRE.exe.old");
+        let old_executable = root.0.join("MarkFlowAW.exe.old");
         let untouched = root.0.join("notes.txt");
         let nested = root.0.join("sub");
         std::fs::write(&old_executable, b"old").unwrap();
         std::fs::write(&untouched, b"keep").unwrap();
         std::fs::create_dir_all(&nested).unwrap();
-        std::fs::write(nested.join("MDRE.exe.old"), b"keep").unwrap();
+        std::fs::write(nested.join("MarkFlowAW.exe.old"), b"keep").unwrap();
         cleanup_old_files(&root.0);
         assert!(!old_executable.exists(), "应删除旧 EXE 备份");
         assert!(untouched.exists(), "不应删除其他文件");
-        assert!(nested.join("MDRE.exe.old").exists(), "不应递归删除子目录");
+        assert!(nested.join("MarkFlowAW.exe.old").exists(), "不应递归删除子目录");
     }
 
     // 手工联网验证（cargo test live_github -- --ignored --nocapture）：覆盖 WinHTTP、重定向、SHA-256 全链路。
@@ -656,11 +695,14 @@ mod tests {
         ).expect("GitHub API 应可访问");
         let check = parse_release(&String::from_utf8(body).unwrap(), "0.2.7").expect("发布信息应可解析");
         println!("latest={} tag={} available={} size={}", check.latest_version, check.tag, check.update_available, check.asset_size);
-        assert!(!check.asset_url.is_empty(), "应包含 mdre.exe 资产");
+        assert!(!check.asset_url.is_empty(), "应包含 MarkFlowAW.exe（或旧名 mdre.exe）资产");
         assert!(!check.sha256_url.is_empty(), "应包含 SHA256SUMS.txt 资产");
         let checksums = http_get(&check.sha256_url, &[], CHECKSUMS_MAX_BYTES).expect("SHA256SUMS.txt 应可下载");
-        let expected = expected_sha256(std::str::from_utf8(&checksums).unwrap(), EXE_ASSET).expect("应有 mdre.exe 校验值");
-        let asset = http_get(&check.asset_url, &[], UPDATE_MAX_BYTES).expect("mdre.exe 应可通过重定向下载");
+        let checksums_text = std::str::from_utf8(&checksums).unwrap();
+        let expected = expected_sha256(checksums_text, EXE_ASSET)
+            .or_else(|| expected_sha256(checksums_text, LEGACY_EXE_ASSET))
+            .expect("应有 MarkFlowAW.exe 或 mdre.exe 校验值");
+        let asset = http_get(&check.asset_url, &[], UPDATE_MAX_BYTES).expect("EXE 应可通过重定向下载");
         assert_eq!(asset.len() as u64, check.asset_size, "下载大小应与资产列表一致");
         assert_eq!(sha256_bytes(&asset).unwrap(), expected, "下载文件的 SHA-256 应与 SHA256SUMS.txt 一致");
     }

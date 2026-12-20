@@ -1,4 +1,4 @@
-// 「复制为富文本」的渲染模型 → HTML 序列化（MDRE 0.2.5「剪贴板与轻量互通」）。
+// 「复制为富文本」的渲染模型 → HTML 序列化（MarkFlow AW 0.2.5「剪贴板与轻量互通」）。
 // 直接从 ProseMirror 渲染模型生成语义 HTML，天然排除页码、代码行号、纸张边距等
 // 仅存在于 DOM 视图的分页装饰；图片按文档解析结果转成 data URI 或保留 HTTPS。
 import type { Mark, Node as PMNode } from 'prosemirror-model';
@@ -18,7 +18,7 @@ export type RichCopyResult = {
   /** 与 html 对应的 body 片段，execCommand 兜底时使用 */
   body: string;
   text: string;
-  /** MDRE 私有格式按最接近语义（加粗/下划线）降级的处数 */
+  /** MarkFlow AW 私有格式按最接近语义（加粗/下划线）降级的处数 */
   downgraded: number;
   /** 无法映射而丢弃的内容/图片处数 */
   dropped: number;
@@ -28,7 +28,7 @@ export type RichCopyResult = {
 type ImageTask = { token: string; node: PMNode; pos: number | null; alt: string; width: number | null };
 type Context = { images: ImageTask[]; downgraded: number; dropped: number; imageFailures: number };
 
-const IMAGE_TOKEN = (index: number) => `\u0003MDRE-RICH-IMAGE-${index}\u0003`;
+const IMAGE_TOKEN = (index: number) => `\u0003MarkFlow AW-RICH-IMAGE-${index}\u0003`;
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const escapeHtml = (value: string) => value.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]!);
@@ -59,7 +59,7 @@ function wrapMark(inner: string, mark: Mark, context: Context): string {
       const title = mark.attrs.title ? ` title="${escapeAttribute(String(mark.attrs.title))}"` : '';
       return `<a href="${escapeAttribute(href)}"${title}>${inner}</a>`;
     }
-    // MDRE 私有格式：Markdown 无法表达，按最接近的语义降级（提示处数）。
+    // MarkFlow AW 私有格式：Markdown 无法表达，按最接近的语义降级（提示处数）。
     case 'color': context.downgraded++; return `<u>${inner}</u>`;
     case 'highlight': case 'bg': context.downgraded++; return `<strong>${inner}</strong>`;
     case 'size': context.downgraded++; return `<strong>${inner}</strong>`;
@@ -304,7 +304,7 @@ export async function renderRichCopy(doc: PMNode, options: RichCopyOptions): Pro
       }
     }
   }
-  const title = escapeHtml(options.title || 'MDRE 文档快照');
+  const title = escapeHtml(options.title || 'MarkFlow AW 文档快照');
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`;
   return {
     html,

@@ -21,9 +21,10 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
           notes="docs/releases/${version}.md"
-          title="MDRE ${tag}"
+          title="MarkFlow AW ${tag}"
           if [ -f "$notes" ]; then
-            gh release create "$tag" mdre.exe SHA256SUMS.txt --title "$title" --notes-file "$notes"
+            gh release create "$tag" MarkFlowAW.exe SHA256SUMS.txt --title "$title" --notes-file "$notes"
           else
-            gh release create "$tag" mdre.exe SHA256SUMS.txt --title "$title" --generate-notes
+            gh release create "$tag" MarkFlowAW.exe SHA256SUMS.txt --title "$title" --generate-notes
           fi
+

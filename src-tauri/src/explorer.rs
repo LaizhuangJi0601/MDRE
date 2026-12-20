@@ -8,14 +8,18 @@ use windows::Win32::{Graphics::Gdi::*, Storage::FileSystem::{FILE_ATTRIBUTE_DIRE
 pub struct Entry { name: String, path: String, directory: bool, editable: bool, icon: Option<String> }
 
 // v0.3.0：可在 MDRE 内直接打开的扩展名（Markdown、纯文本、常见代码、PDF 与 Word）。
+// v0.3.1：增加图片、XLSX/CSV、HTML、音视频、Notebook 与 TeX。
 const OPENABLE_EXTENSIONS: &[&str] = &[
     "md", "markdown", "txt", "log", "pdf", "docx", "doc",
+    "png", "jpg", "jpeg", "jpe", "webp", "gif", "bmp", "svg", "ico",
+    "xlsx", "xlsm", "csv", "tsv", "tab", "ipynb",
+    "mp3", "wav", "m4a", "aac", "ogg", "flac", "mp4", "webm", "m4v", "mov",
     "py", "pyw", "pyi", "m", "r", "jl", "lua", "pl", "pm", "t", "php", "rb", "go", "rs",
     "c", "h", "cpp", "cxx", "cc", "hpp", "hh", "hxx", "cs", "java", "kt", "kts", "swift", "scala",
-    "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "json", "jsonc", "jsonl", "ipynb",
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "json", "jsonc", "jsonl",
     "yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "env", "sh", "bash", "zsh",
     "ps1", "psm1", "bat", "cmd", "sql", "html", "htm", "xhtml", "vue", "svelte", "css", "scss", "less", "sass",
-    "xml", "xsl", "xslt", "svg", "cmake", "mk", "makefile", "dockerfile", "tex", "sty", "cls",
+    "xml", "xsl", "xslt", "cmake", "mk", "makefile", "dockerfile", "tex", "latex", "sty", "cls",
     "asm", "vhd", "vhdl", "v", "sv", "dart", "diff", "patch", "http", "proto", "vb", "vbs",
     "hs", "clj", "erl", "ml", "fs", "tcl", "pas", "lisp", "coffee", "styl", "cr", "d", "elm",
     "f", "f90", "for", "feature", "jinja", "j2", "wl", "mo", "sln", "csproj", "vcxproj",

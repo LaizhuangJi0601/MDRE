@@ -10,15 +10,16 @@ import {applyUiScale,setupUiScaleWheel} from './ui/ui-scale';
 import { setupUpdateWindow } from './ui/update-window';
 import { loadSettings, settings } from './persistence/settings';
 import { setupPreferences } from './ui/preferences';
+import { setupAiEnvironmentWindow } from './ai/environment';
 // 辅助窗口在定位完成前先隐藏，避免先在默认位置闪一下再跳到记忆位置。
 document.body.classList.add('aux-booting');
 await loadSettings();
 setupLanguage();
 function paint() {
-  const title = document.body.dataset.auxWindow==='help' ? 'MDRE 帮助'
-    : document.body.dataset.auxWindow==='shortcuts' ? 'MDRE 快捷键设置'
-    : document.body.dataset.auxWindow==='update' ? (settings().language==='en' ? 'MDRE Check for Updates' : 'MDRE 检查更新')
-    : 'MDRE 设置';
+  const title = document.body.dataset.auxWindow==='environment' ? (settings().language==='en'?'MarkFlow Environment Check':'MarkFlow 环境检测') : document.body.dataset.auxWindow==='help' ? 'MarkFlow AW 帮助'
+    : document.body.dataset.auxWindow==='shortcuts' ? 'MarkFlow AW 快捷键设置'
+    : document.body.dataset.auxWindow==='update' ? (settings().language==='en' ? 'MarkFlow AW Check for Updates' : 'MarkFlow AW 检查更新')
+    : 'MarkFlow AW 设置';
   void getCurrentWindow().setTitle(t(title));
   applyMotion();
   const value=settings();
@@ -33,6 +34,9 @@ const auxiliary=new URLSearchParams(location.search).get('view');
 if(auxiliary==='update'){
   document.body.dataset.auxWindow='update';paint();
   setupUpdateWindow({ close: () => { void getCurrentWindow().close(); } });
+}else if(auxiliary==='environment'){
+  document.body.dataset.auxWindow='environment';paint();
+  await setupAiEnvironmentWindow({ close: () => { void getCurrentWindow().close(); } });
 }else{
   const preferences=setupPreferences({
     open: dialog => { if(!dialog.open) dialog.show(); },

@@ -74,7 +74,7 @@ export function setupTooltips() {
       tooltip.style.top = `${rect.bottom + tooltip.offsetHeight + 10 < innerHeight ? rect.bottom + 7 : rect.top - tooltip.offsetHeight - 7}px`;
     }, delay);
   };
-  document.addEventListener('pointerover', event => { const element = closestOf<HTMLElement>(event.target, '[data-tooltip]'); if (element) show(element, 260); });
+  document.addEventListener('pointerover', event => { const element = closestOf<HTMLElement>(event.target, '[data-tooltip]'); if (element) { element.removeAttribute('title'); show(element, 260); } });
   document.addEventListener('pointerout', event => {
     if (!target) return;
     const next = event.relatedTarget instanceof Element ? closestOf<HTMLElement>(event.relatedTarget, '[data-tooltip]') : null;
@@ -82,7 +82,7 @@ export function setupTooltips() {
     if (next && next !== target) { show(next, 260); return; }
     if (!target.contains(event.relatedTarget as Node | null)) hide();
   });
-  document.addEventListener('focusin', event => { const element = closestOf<HTMLElement>(event.target, '[data-tooltip]'); if (element) show(element, 0, true); });
+  document.addEventListener('focusin', event => { const element = closestOf<HTMLElement>(event.target, '[data-tooltip]'); if (element) { element.removeAttribute('title'); show(element, 0, true); } });
   document.addEventListener('focusout', hide); document.addEventListener('pointerdown', hide); document.addEventListener('keydown', hide);
   window.addEventListener('blur', hide); window.addEventListener('resize', hide);
 }

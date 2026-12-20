@@ -1,4 +1,4 @@
-// 文件格式模块：代码语言的扩展名/文件名映射表与按需加载器（MDRE 0.3.0）。
+// 文件格式模块：代码语言的扩展名/文件名映射表与按需加载器（MarkFlow AW 0.3.0）。
 // 纯模块：只依赖已安装的 @codemirror/legacy-modes；不访问 Tauri/vscode API，也不 import 项目内其他文件。
 // 所有解析器都通过动态 import 按需加载，未加载的语言不进入首屏包体。
 import type { StreamLanguage } from '@codemirror/language';

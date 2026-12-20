@@ -5,7 +5,7 @@ const escaped=(value:string)=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const pattern=new RegExp(entries.map(([source])=>escaped(source)).join('|'),'g');
 export function translate(text:string,language:Language|string='zh-CN'):string {
   if(language!=='en'||!/[\u3400-\u9fff]/.test(text))return text;
-  text=text.replace(/第\s*(\d+)\s*\/\s*(\d+)\s*页/g,'Page $1 / $2').replace(/行\s*(\d+)，列\s*(\d+)/g,'Ln $1, Col $2').replace(/(\d+)\s*字符\s*·\s*(\d+)\s*词/g,'$1 characters · $2 words').replace(/(\d+)\s*项匹配/g,'$1 matches');
+  text=text.replace(/第\s*(\d+)\s*\/\s*(\d+)\s*页/g,'Page $1 / $2').replace(/行\s*(\d+)，列\s*(\d+)/g,'Ln $1, Col $2').replace(/(\d+)\s*字\s*·\s*(\d+)\s*符/g,'$1 characters · $2 punctuation marks').replace(/(\d+)\s*字符\s*·\s*(\d+)\s*词/g,'$1 characters · $2 words').replace(/(\d+)\s*项匹配/g,'$1 matches');
   const source=text.trim(),exact=(dictionary as Record<string,string>)[source];
   if(exact)return text.replace(source,exact);
   const protectedValues:string[]=[];

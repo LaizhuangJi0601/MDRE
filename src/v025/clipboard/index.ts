@@ -132,20 +132,20 @@ async function writeClipboard(html: string, fragment: string, text: string): Pro
       })]);
       return 'rich';
     } catch (reason) {
-      console.warn('MDRE 富文本剪贴板写入失败，尝试 execCommand 兜底', reason);
+      console.warn('MarkFlow AW 富文本剪贴板写入失败，尝试 execCommand 兜底', reason);
     }
   }
   // 权限被拒或 ClipboardItem 不可用时，隐藏 contenteditable + execCommand 兜底。
   try {
     if (execCommandCopy(fragment)) return 'rich';
   } catch (reason) {
-    console.warn('MDRE execCommand 兜底复制失败', reason);
+    console.warn('MarkFlow AW execCommand 兜底复制失败', reason);
   }
   try {
     await env().copyText(text || ' ');
     return 'plain';
   } catch (reason) {
-    console.warn('MDRE 纯文本复制同样失败', reason);
+    console.warn('MarkFlow AW 纯文本复制同样失败', reason);
     return 'failed';
   }
 }
@@ -417,7 +417,7 @@ async function persistPasteImage(doc: any, image: PasteImage): Promise<string | 
     const saved = await saveImage(doc, bytes, extension);
     return savedImageSource(saved);
   } catch (reason) {
-    console.warn('MDRE 粘贴图片写入全局图片库失败', reason);
+    console.warn('MarkFlow AW 粘贴图片写入全局图片库失败', reason);
     return null;
   }
 }
@@ -462,7 +462,7 @@ async function handleHtmlPaste(doc: any, origin: Origin, payload: { html: string
     try {
       conversion = htmlToMarkdown(payload.html);
     } catch (reason) {
-      console.warn('MDRE 剪贴板 HTML 转换失败', reason);
+      console.warn('MarkFlow AW 剪贴板 HTML 转换失败', reason);
       fallbackPlainPaste(doc, target, payload, 'HTML 转换失败，已按纯文本粘贴', origin);
       return;
     }
@@ -525,7 +525,7 @@ async function readClipboardPayload(): Promise<{ html: string; text: string } | 
       }
       if (html || text) return { html, text };
     } catch (reason) {
-      console.warn('MDRE 剪贴板 HTML 读取失败，退回宿主纯文本', reason);
+      console.warn('MarkFlow AW 剪贴板 HTML 读取失败，退回宿主纯文本', reason);
     }
   }
   try {

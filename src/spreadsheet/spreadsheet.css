@@ -1,0 +1,269 @@
+/*
+ * Styles for the shared spreadsheet module (src/spreadsheet).
+ *
+ * The host imports this file once (optional; class names are owned by the
+ * module) and gives the host element a definite height. Theme colors come from
+ * the host CSS custom properties (`--text`, `--background`, `--surface`,
+ * `--border`, `--accent`, `--hover`, `--muted`, `--danger`); every viewer level
+ * value can be overridden through the `--mdre-sheet-*` variables below.
+ */
+
+.mdre-sheet-host,
+.mdre-csv-host {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text, CanvasText);
+  background: var(--background, Canvas);
+  font: 13px/1.5 var(--font-body, "Segoe UI", "Microsoft YaHei", sans-serif);
+}
+
+.mdre-sheet,
+.mdre-csv {
+  --mdre-sheet-fg: var(--text, CanvasText);
+  --mdre-sheet-bg: var(--surface, Canvas);
+  --mdre-sheet-border: var(--border, color-mix(in srgb, currentColor 20%, transparent));
+  --mdre-sheet-muted: var(--muted, GrayText);
+  --mdre-sheet-accent: var(--accent, Highlight);
+  --mdre-sheet-hover: var(--hover, color-mix(in srgb, currentColor 10%, transparent));
+  --mdre-sheet-cell-width: 120px;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  color: var(--mdre-sheet-fg);
+  background: var(--mdre-sheet-bg);
+}
+
+/* ── Sheet tabs ─────────────────────────────────────────────────────────── */
+.mdre-sheet-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 4px 6px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--mdre-sheet-border);
+  background: var(--mdre-sheet-bg);
+  scrollbar-width: thin;
+}
+
+.mdre-sheet-tab {
+  flex: 0 0 auto;
+  max-width: 220px;
+  padding: 5px 10px;
+  overflow: hidden;
+  color: var(--mdre-sheet-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border: 0;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mdre-sheet-tab:hover {
+  background: var(--mdre-sheet-hover);
+}
+
+.mdre-sheet-tab.is-active {
+  color: var(--mdre-sheet-fg);
+  box-shadow: inset 0 -2px var(--mdre-sheet-accent);
+}
+
+/* ── Grid ───────────────────────────────────────────────────────────────── */
+.mdre-sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.mdre-sheet-table {
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px/1.5 var(--font-body, "Segoe UI", "Microsoft YaHei", sans-serif);
+}
+
+.mdre-sheet-table th,
+.mdre-sheet-table td {
+  box-sizing: border-box;
+  padding: 3px 7px;
+  border-right: 1px solid var(--mdre-sheet-border);
+  border-bottom: 1px solid var(--mdre-sheet-border);
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.mdre-sheet-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  color: var(--mdre-sheet-muted);
+  background: var(--mdre-sheet-bg);
+  font-weight: 600;
+  text-align: center;
+  user-select: none;
+}
+
+.mdre-sheet-corner {
+  left: 0;
+  z-index: 3 !important;
+  width: 52px;
+  min-width: 52px;
+}
+
+.mdre-sheet-column,
+.mdre-sheet-cell {
+  width: var(--mdre-sheet-cell-width);
+  min-width: var(--mdre-sheet-cell-width);
+  max-width: var(--mdre-sheet-cell-width);
+}
+
+.mdre-sheet-row {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 52px;
+  min-width: 52px;
+  color: var(--mdre-sheet-muted);
+  background: var(--mdre-sheet-bg);
+  font-weight: 400;
+  text-align: right;
+  user-select: none;
+}
+
+.mdre-sheet-cell.is-number { text-align: right; }
+.mdre-sheet-cell.is-boolean,
+.mdre-sheet-cell.is-date { text-align: center; }
+.mdre-sheet-cell.is-error { color: var(--danger, #c42b38); }
+.mdre-sheet-cell.is-merged { font-weight: 600; }
+.mdre-sheet-cell.is-empty { color: transparent; }
+
+/* ── Status / paging ────────────────────────────────────────────────────── */
+.mdre-sheet-status {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  color: var(--mdre-sheet-muted);
+  border-top: 1px solid var(--mdre-sheet-border);
+  font-size: 11px;
+}
+
+.mdre-sheet-more,
+.mdre-csv-button {
+  padding: 3px 10px;
+  color: var(--mdre-sheet-fg);
+  border: 1px solid var(--mdre-sheet-border);
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.mdre-sheet-more:hover,
+.mdre-csv-button:hover:not(:disabled) {
+  background: var(--mdre-sheet-hover);
+}
+
+.mdre-csv-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mdre-sheet-loading,
+.mdre-sheet-empty {
+  padding: 24px;
+  color: var(--mdre-sheet-muted);
+  font-size: 12px;
+}
+
+.mdre-sheet-error {
+  margin: 16px;
+  padding: 10px 12px;
+  color: var(--danger, #c42b38);
+  border: 1px solid var(--danger, #c42b38);
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+/* ── CSV editor ─────────────────────────────────────────────────────────── */
+.mdre-csv-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--mdre-sheet-border);
+  background: var(--mdre-sheet-bg);
+}
+
+.mdre-csv-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.mdre-csv-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px/1.5 var(--font-body, "Segoe UI", "Microsoft YaHei", sans-serif);
+}
+
+.mdre-csv-table th,
+.mdre-csv-table td {
+  box-sizing: border-box;
+  min-width: 96px;
+  max-width: 320px;
+  padding: 3px 7px;
+  border-right: 1px solid var(--mdre-sheet-border);
+  border-bottom: 1px solid var(--mdre-sheet-border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  vertical-align: top;
+}
+
+.mdre-csv-column,
+.mdre-csv-row,
+.mdre-csv-corner {
+  position: sticky;
+  color: var(--mdre-sheet-muted);
+  background: var(--mdre-sheet-bg);
+  font-weight: 600;
+  text-align: center;
+  user-select: none;
+}
+
+.mdre-csv-column,
+.mdre-csv-corner { top: 0; z-index: 2; }
+.mdre-csv-row,
+.mdre-csv-corner { left: 0; }
+.mdre-csv-corner { z-index: 3 !important; }
+.mdre-csv-row { z-index: 1; font-weight: 400; text-align: right; }
+
+.mdre-csv-cell {
+  min-height: 20px;
+  background: var(--mdre-sheet-bg);
+  outline: none;
+}
+
+.mdre-csv-cell:focus {
+  position: relative;
+  z-index: 1;
+  background: var(--mdre-sheet-bg);
+  outline: 2px solid var(--mdre-sheet-accent);
+  outline-offset: -2px;
+}

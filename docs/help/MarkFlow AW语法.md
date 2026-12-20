@@ -1,6 +1,6 @@
 # 语法参考
 
-本页汇总当前版本支持的 Markdown、扩展标记和 HTML。示例中 ↵ 表示换行，↵ ↵ 表示空行；操作入口见[使用指南](MDRE使用.md)。
+本页汇总当前版本支持的 Markdown、扩展标记和 HTML。示例中 ↵ 表示换行，↵ ↵ 表示空行；操作入口见[使用指南](MarkFlow AW使用.md)。
 
 ## 基础语法
 
@@ -32,12 +32,12 @@
 | `![说明](assets/image.png)` | 图片；方括号为替代文字，圆括号为图片路径或地址。 |
 | `![说明](assets/image.png "提示")` | 带悬停提示的图片。 |
 | `<https://example.com>`；`<name@example.com>` | 自动链接；地址或邮箱使用尖括号包裹。裸 URL 不会自动成链（保持 CommonMark 严格兼容），需写成自动链接或 `[文字](地址)`。 |
-| `[跳转](#section-id)`；`[跳转](#中文标题)`；`[跳转](#sec-中文标题-1)` | 页内链接；可写标题的显式 ID、标题文字或 MDRE 生成的锚点，跳转时忽略大小写与 URL 编码差异。 |
+| `[跳转](#section-id)`；`[跳转](#中文标题)`；`[跳转](#sec-中文标题-1)` | 页内链接；可写标题的显式 ID、标题文字或 MarkFlow AW 生成的锚点，跳转时忽略大小写与 URL 编码差异。 |
 | `[另一篇](other.md)`；`[另一篇](../文档/other.md#小节)` | 相邻 Markdown 文档链接；编辑或阅读模式下点击会在新标签页打开目标文档（插件在 VS Code 新编辑器打开），可带页内锚点。导出产物中相对 `.md` 链接按占位处理。 |
 | `\*`；`\#`；`\[`；`\\` | 反斜杠转义；将有语法意义的标点作为普通字符显示。 |
 | `&amp;`；`&lt;`；`&gt;`；`&#169;` | HTML 实体；分别表示与号、小于号、大于号、版权符号。 |
-| `<br>` | HTML 换行；MDRE 可用于表格单元格内换行。 |
-| `<span>文字</span>`；`<div>内容</div>`；`<!-- 注释 -->` | 原始 HTML 与注释属于 Markdown 标准；MDRE 保留源码并渲染受支持的 HTML，成对行内标签中的文字可直接编辑；脚本和事件属性不会执行。 |
+| `<br>` | HTML 换行；MarkFlow AW 可用于表格单元格内换行。 |
+| `<span>文字</span>`；`<div>内容</div>`；`<!-- 注释 -->` | 原始 HTML 与注释属于 Markdown 标准；MarkFlow AW 保留源码并渲染受支持的 HTML，成对行内标签中的文字可直接编辑；脚本和事件属性不会执行。 |
 
 ## 通用扩展
 
@@ -51,27 +51,27 @@
 | `\| :--- \| :---: \| ---: \|` | 表格分隔行中的冒号分别表示左对齐、居中、右对齐。 |
 | `A \\| B` | 表格单元格内的竖线需使用反斜杠转义；位于行内代码中的竖线也应转义。 |
 | `==重点==` | 默认颜色高亮，部分编辑器支持。 |
-| `x^2^`；`H~2~O` | 上标与下标；Pandoc 等常用扩展，MDRE 要求标记内非空且不含空白。 |
-| `$x^2 + y^2 = z^2$` | 行内 LaTeX 数学公式；MDRE 使用 KaTeX 渲染。 |
-| `$$` ↵ `\frac{a}{b}` ↵ `$$` | 块级 LaTeX 数学公式；MDRE 要求开闭 `$$` 各独占一行。 |
+| `x^2^`；`H~2~O` | 上标与下标；Pandoc 等常用扩展，MarkFlow AW 要求标记内非空且不含空白。 |
+| `$x^2 + y^2 = z^2$` | 行内 LaTeX 数学公式；MarkFlow AW 使用 KaTeX 渲染。 |
+| `$$` ↵ `\frac{a}{b}` ↵ `$$` | 块级 LaTeX 数学公式；MarkFlow AW 要求开闭 `$$` 各独占一行。 |
 | `$$` ↵ `E = mc^2 \tag{1}` ↵ `$$` | 块级公式编号；`\tag{1}` 显示带括号编号，`\tag*{1}` 显示不带括号编号。 |
 | ```` ```mermaid ```` ↵ `graph TD` ↵ `A --> B` ↵ ```` ``` ```` | Mermaid 图表代码块；渲染为图表，可在源码栏修改，或双击图表打开源码编辑器。 |
-| `文字[^注1]` ↵  ↵ `[^注1]: 脚注内容` | 脚注引用与定义；MDRE 按首次引用顺序编号。 |
+| `文字[^注1]` ↵  ↵ `[^注1]: 脚注内容` | 脚注引用与定义；MarkFlow AW 按首次引用顺序编号。 |
 | `[toc]` | 文档内目录；必须独占一段，按标题生成，其他编辑器的目录标记可能不同。 |
 | `## 标题 {#section-id}` | 显式标题 ID；Pandoc 等常用扩展，可用 `[跳转](#section-id)` 引用。 |
-| `---` ↵ `title: 文档标题` ↵ `author: 作者` ↵ `---` | YAML front matter；位于文首，存放元数据。MDRE 导出时不输出，可使用 `title` 作为默认文件名。 |
+| `---` ↵ `title: 文档标题` ↵ `author: 作者` ↵ `---` | YAML front matter；位于文首，存放元数据。MarkFlow AW 导出时不输出，可使用 `title` 作为默认文件名。 |
 | `![说明](image.png){width="4in"}` | Pandoc 风格图片尺寸属性；接受带 `px`、`in`、`cm`、`mm`、`pt` 单位的正数 `width` 或 `height`。`width` 换算为像素用于显示；`height` 保留在源码中，显示时仍保持图片宽高比。 |
 
 ### Mermaid 图表
 
 支持流程图（`flowchart`／`graph`）、时序图、类图、状态图、甘特图、饼图、ER 图、思维导图、时间线、用户旅程、象限图、Git 图、XY 图表、需求图、桑基图、C4、块图与报文图等常见类型。节点标签可以使用中文、引号、括号与 `<br/>` 换行；标签中含有括号、`&` 等符号时，写成 `A["文字"]` 更稳妥。语法有误时预览只显示“第 N 行附近有语法错误”一类提示，修正后自动重绘，其它图表不受影响；图以图片形式随文档离线渲染，不加载外部脚本。
 
-## MDRE 扩展
+## MarkFlow AW 扩展
 
 | 写法 | 功能与备注 |
 | --- | --- |
 | `{color:#e5484d}文字{/color}` | 文字颜色：#RGB、#RRGGBB 或 red/blue/green/yellow/orange/purple/black/white/gray/grey。 |
-| `{bg:#fff3b0}文字{/bg}` | MDRE 指定高亮背景色；取值规则同文字颜色。 |
+| `{bg:#fff3b0}文字{/bg}` | MarkFlow AW 指定高亮背景色；取值规则同文字颜色。 |
 | `{size:1.25em}文字{/size}`；`{size:18px}文字{/size}` | 字号：使用大于 0 的有限数值，并附加 `em` 或 `px` 单位。 |
 | `![说明](image.png){w:400}` | 图片宽度：正整数，单位 px。 |
 | `<!-- mdre:table-widths: 25%,40%,35% -->` | 表格列宽注释：位于表格之后（中间可隔空行），按列顺序以百分比指定列宽；数量与表格列数不一致时忽略该注释并回退自动布局。 |
@@ -79,7 +79,7 @@
 
 颜色、背景色和字号标签不能跨行，可嵌套且须按相反顺序闭合。颜色接受 #RGB、#RRGGBB 或表中列出的名称；字号必须为正的有限数值。无效参数或未闭合标记按原文显示，代码中的标记不解析。
 
-MDRE 扩展在其他阅读器中可能显示为源码；列宽注释通常作为普通 HTML 注释忽略。
+MarkFlow AW 扩展在其他阅读器中可能显示为源码；列宽注释通常作为普通 HTML 注释忽略。
 
 ## 图片与表格
 
@@ -139,7 +139,7 @@ HTML 按原始标签与属性保存，不自动改写为 Markdown。简单行内
 | 链接 | `<a href="#section-id">跳转</a>` | 页内链接可直接点击；编辑时外链用 Ctrl＋单击 |
 | 图片 | `<img src="image.png" alt="说明" width="400">` | 支持相对路径、file URI、HTTPS、图片 data URI |
 | 图像映射 | `map area` | 保留区域与链接属性 |
-| 表格 | `table caption colgroup col thead tbody tfoot tr th td` | 可保留 colspan、rowspan、align、scope、headers 与单元格 style；合并单元格的表格可在 MDRE 中继续编辑。 |
+| 表格 | `table caption colgroup col thead tbody tfoot tr th td` | 可保留 colspan、rowspan、align、scope、headers 与单元格 style；合并单元格的表格可在 MarkFlow AW 中继续编辑。 |
 | 折叠内容 | `<details><summary>标题</summary>内容</details>` | 保留 open 属性 |
 | 表单外观 | `form fieldset legend label input button select optgroup option textarea datalist output progress meter` | 输入、按钮、选择、文本域禁用，仅展示 |
 | 音视频 | `audio video source track` | 使用 HTTPS 来源；支持 controls、loop、muted 等属性 |
@@ -157,7 +157,7 @@ HTML 按原始标签与属性保存，不自动改写为 Markdown。简单行内
 | --- | --- | --- |
 | `<u>文字</u>` | 下划线 | 工具栏 U 使用此写法，可与其他格式组合 |
 | `<mark style="background-color:#FFF2CC" title="批注">正文</mark>` | 高亮及悬停批注 | 原有 style、title、data-comments 保留 |
-| `<span style="color:#3e63dd;font-size:18px">文字</span>` | 颜色和字号 | 已有 HTML 保留；工具栏仍写入 MDRE 格式标签 |
+| `<span style="color:#3e63dd;font-size:18px">文字</span>` | 颜色和字号 | 已有 HTML 保留；工具栏仍写入 MarkFlow AW 格式标签 |
 | `<span style="display:block;text-align:right">文字</span>` | 单格内容水平对齐 | 可识别并直接编辑；对齐命令在 GFM 表格写分隔行、HTML 表格写单元格 `text-align` 样式 |
 | `id class style title lang dir` | 通用属性 | 只保留允许的属性及样式 |
 | `data-* aria-*` | 自定义数据与无障碍属性 | 保留属性，不执行附加逻辑 |

@@ -6,5 +6,5 @@ export default defineConfig({
   plugins: [modernFonts(), pdfAssets()],
   optimizeDeps: { entries: ['index.html'] },
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**', '**/.tmp/**'] } },
-  build: { target: "es2022", rollupOptions: { input: { main: "index.html", settings: "settings.html" } } },
+  build: { target: "es2022", rollupOptions: { input: { main: "index.html", settings: "settings.html", environment: "environment.html" } } },
 });

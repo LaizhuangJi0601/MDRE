@@ -22,6 +22,8 @@ export type Settings = {
   default_mode: 'edit' | 'read';
   show_source: boolean;
   split: number;
+  split_tex: number;
+  split_html: number;
   paper_enabled: boolean;
   paper_zoom: number;
   paper_layout: 'continuous' | 'paged';
@@ -37,20 +39,46 @@ export type Settings = {
   // v0.3.0：界面（除正文外）缩放 80–200，步进 10；检查更新的时间戳（毫秒）。
   ui_scale: number;
   last_update_check: number;
+  // v0.3.1：TeX 编译输出目录、引擎与 shell-escape 开关。
+  tex_output_dir: string;
+  tex_engine: 'auto' | 'xelatex' | 'lualatex' | 'pdflatex';
+  tex_shell_escape: boolean;
+  // v0.3.1：按文件路径记忆辅助查看器的位置/缩放。
+  aux_views: Record<string, { kind?: string; scroll?: number; page?: number; zoom?: number; rotation?: number; fit?: string; sheet?: number; split?: number; time?: number }>;
   recent: string[];
   recent_folders: string[];
   last_session: LastSession | null;
   backup_count: number;
   shortcuts: Record<string, string>;
+  // v0.3.2：AI 助手。dsh 由本机安装提供，应用只负责入口、面板、上下文与快照回滚。
+  ai_enabled: boolean;
+  ai_dsh_path: string;
+  ai_dsh_home: string;
+  ai_permission_mode: 'read-only' | 'workspace-write' | 'danger-full-access';
+  ai_approval: 'ask' | 'auto';
+  ai_model: string;
+  ai_reasoning: string;
+  ai_panel_visible: boolean;
+  ai_panel_width: number;
+  ai_auto_compile: boolean;
+  ai_keep_tex_panels: boolean;
+  ai_mcp_enabled: boolean;
+  ai_confirm_danger: 'workspace' | 'always' | 'never';
+  ai_template_dir: string;
+  ai_last_template: string;
 };
 export const defaults: Settings = {
   language: 'zh-CN', reading_align: 'justify', motion: 'system', pandoc_path: '', word_reference: '', render_width: 80, reading_positions: {},
   font_unit: 'px', sidebar_visible: true, toolbar_visible: true, last_view: null,
-  theme: 'system', code_theme: 'light', default_mode: 'edit', show_source: true, split: 50,
+  theme: 'system', code_theme: 'light', default_mode: 'edit', show_source: true, split: 50, split_tex: 50, split_html: 50,
   paper_enabled: false, paper_zoom: 1, paper_layout: 'continuous', paper_align: 'justify', image_layout: 'fit', sidebar_width: 216, file_list_ratio: 60, outline_collapsed: false,
   font_body: '', font_mono: '', font_size: 15, line_height: 1.85,
   ui_scale: 100, last_update_check: 0,
+  tex_output_dir: '', tex_engine: 'auto', tex_shell_escape: false, aux_views: {},
   recent: [], recent_folders: [], last_session: null, backup_count: 0, shortcuts: {},
+  ai_enabled: false, ai_dsh_path: '', ai_dsh_home: '', ai_permission_mode: 'workspace-write', ai_approval: 'ask',
+  ai_model: '', ai_reasoning: '', ai_panel_visible: false, ai_panel_width: 480, ai_auto_compile: true, ai_keep_tex_panels: true, ai_mcp_enabled: true, ai_confirm_danger: 'workspace',
+  ai_template_dir: '', ai_last_template: '',
 };
 // S-47：可自定义的命令与默认组合键；配置文件里只覆盖需要改的项。
 export const shortcutCommands: { id: string; label: string; fallback: string }[] = [
@@ -69,6 +97,12 @@ export const shortcutCommands: { id: string; label: string; fallback: string }[]
   { id: 'underline', label: '下划线', fallback: 'Ctrl+U' },
   { id: 'paper-toggle', label: 'A4 纸张', fallback: '' },
   { id: 'export-html', label: '导出 HTML', fallback: '' },
+  { id: 'tex-compile', label: 'TeX 开始编译', fallback: 'Ctrl+Enter' },
+  { id: 'tex-find', label: 'TeX 源码查找', fallback: 'Ctrl+Alt+F' },
+  { id: 'tex-symbols', label: 'TeX 符号面板', fallback: 'Ctrl+Alt+S' },
+  { id: 'tex-word-count', label: 'TeX 字数统计', fallback: 'Ctrl+Alt+W' },
+  { id: 'html-refresh', label: 'HTML 刷新预览', fallback: 'Ctrl+Alt+R' },
+  { id: 'ai-toggle', label: 'AI 助手', fallback: 'Ctrl+Shift+A' },
 ];
 const validators: Record<keyof Settings, (value: unknown) => boolean> = {
   language: value => ['zh-CN','en'].includes(value as string),
@@ -95,12 +129,18 @@ const validators: Record<keyof Settings, (value: unknown) => boolean> = {
   file_list_ratio: value => typeof value === 'number' && value >= 20 && value <= 80,
   outline_collapsed: value => typeof value === 'boolean',
   split: value => typeof value === 'number' && value >= 20 && value <= 80,
+  split_tex: value => typeof value === 'number' && value >= 20 && value <= 80,
+  split_html: value => typeof value === 'number' && value >= 20 && value <= 80,
   font_body: value => typeof value === 'string' && value.length <= 200,
   font_mono: value => typeof value === 'string' && value.length <= 200,
   font_size: value => typeof value === 'number' && Number.isFinite(value) && value >= 0.5 && value <= 32,
   line_height: value => typeof value === 'number' && value >= 1 && value <= 3,
   ui_scale: value => Number.isInteger(value) && Number(value) >= 80 && Number(value) <= 200 && Number(value) % 10 === 0,
   last_update_check: value => typeof value === 'number' && Number.isFinite(value) && Number(value) >= 0,
+  tex_output_dir: value => typeof value === 'string' && value.length < 4096,
+  tex_engine: value => ['auto', 'xelatex', 'lualatex', 'pdflatex'].includes(value as string),
+  tex_shell_escape: value => typeof value === 'boolean',
+  aux_views: value => !!value && typeof value === 'object' && !Array.isArray(value),
   recent: value => Array.isArray(value) && value.every(item => typeof item === 'string'),
   recent_folders: value => Array.isArray(value) && value.every(item => typeof item === 'string'),
   last_session: value => {
@@ -111,8 +151,23 @@ const validators: Record<keyof Settings, (value: unknown) => boolean> = {
       && (state.active_file === null || typeof state.active_file === 'string') && typeof state.sidebar_visible === 'boolean' && ['files', 'outline'].includes(state.sidebar_tab);
   },
   backup_count: value => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 20,
+  ai_enabled: value => typeof value === 'boolean',
+  ai_dsh_path: value => typeof value === 'string' && value.length < 4096,
+  ai_dsh_home: value => typeof value === 'string' && value.length < 4096,
+  ai_permission_mode: value => ['read-only', 'workspace-write', 'danger-full-access'].includes(value as string),
+  ai_approval: value => ['ask', 'auto'].includes(value as string),
+  ai_model: value => typeof value === 'string' && value.length <= 512,
+  ai_reasoning: value => typeof value === 'string' && value.length <= 64,
+  ai_panel_visible: value => typeof value === 'boolean',
+  ai_panel_width: value => typeof value === 'number' && Number.isFinite(value) && value >= 360 && value <= 640,
+  ai_auto_compile: value => typeof value === 'boolean',
+  ai_keep_tex_panels: value => typeof value === 'boolean',
+  ai_mcp_enabled: value => typeof value === 'boolean',
+  ai_confirm_danger: value => ['workspace', 'always', 'never'].includes(value as string),
+  ai_template_dir: value => typeof value === 'string' && value.length < 4096,
+  ai_last_template: value => typeof value === 'string' && value.length <= 256,
   shortcuts: value => !!value && typeof value === 'object' && !Array.isArray(value)
-    && Object.entries(value as Record<string, unknown>).every(([id, key]) => shortcutCommands.some(command => command.id === id) && typeof key === 'string' && key.length <= 40),
+    && Object.entries(value as Record<string, unknown>).every(([id, key]) => { const base = id.includes(':') ? id.slice(id.indexOf(':') + 1) : id; return /^(markdown|tex|html|code):[A-Za-z0-9-]+$/.test(id) || !id.includes(':') ? shortcutCommands.some(command => command.id === base) && typeof key === 'string' && key.length <= 40 : false; }),
 };
 // 只接受已知字段与合法取值；其余一律回落默认值，避免坏配置把界面卡死。
 export function sanitize(raw: Partial<Record<keyof Settings, unknown>>): Settings {

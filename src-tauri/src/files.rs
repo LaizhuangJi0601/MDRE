@@ -56,6 +56,10 @@ pub struct Settings {
     show_source: bool,
     #[serde(default = "default_split")]
     split: f64,
+    #[serde(default = "default_split")]
+    split_tex: f64,
+    #[serde(default = "default_split")]
+    split_html: f64,
     paper_enabled: bool,
     // v0.2.7：A4 缩放是全局显示设置（25%–250%，默认 100%），跨文档与重启保持。
     #[serde(default = "default_paper_zoom")]
@@ -91,9 +95,57 @@ pub struct Settings {
     ui_scale: u32,
     #[serde(default)]
     last_update_check: u64,
+    // 0.3.1：TeX 编译输出目录（空表示应用数据目录）、默认引擎与 shell-escape 开关。
+    #[serde(default)]
+    tex_output_dir: String,
+    #[serde(default = "default_tex_engine")]
+    tex_engine: String,
+    #[serde(default)]
+    tex_shell_escape: bool,
+    #[serde(default)]
+    aux_views: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     shortcuts: std::collections::BTreeMap<String, String>,
+    // v0.3.2：AI 助手（调用本机 dsh CLI；不随包分发 dsh，也不修改 dsh 配置）。
+    #[serde(default)]
+    ai_enabled: bool,
+    #[serde(default)]
+    ai_dsh_path: String,
+    #[serde(default)]
+    ai_dsh_home: String,
+    #[serde(default = "default_ai_permission_mode")]
+    ai_permission_mode: String,
+    #[serde(default = "default_ai_approval")]
+    ai_approval: String,
+    #[serde(default)]
+    ai_model: String,
+    #[serde(default)]
+    ai_reasoning: String,
+    #[serde(default)]
+    ai_panel_visible: bool,
+    #[serde(default = "default_ai_panel_width")]
+    ai_panel_width: f64,
+    #[serde(default = "default_ai_auto_compile")]
+    ai_auto_compile: bool,
+    #[serde(default = "default_ai_keep_tex_panels")]
+    ai_keep_tex_panels: bool,
+    #[serde(default = "default_ai_mcp_enabled")]
+    ai_mcp_enabled: bool,
+    #[serde(default = "default_ai_confirm_danger")]
+    ai_confirm_danger: String,
+    #[serde(default)]
+    ai_template_dir: String,
+    #[serde(default)]
+    ai_last_template: String,
 }
+fn default_tex_engine() -> String { "auto".into() }
+fn default_ai_permission_mode() -> String { "workspace-write".into() }
+fn default_ai_approval() -> String { "ask".into() }
+fn default_ai_panel_width() -> f64 { 480.0 }
+fn default_ai_auto_compile() -> bool { true }
+fn default_ai_keep_tex_panels() -> bool { true }
+fn default_ai_mcp_enabled() -> bool { true }
+fn default_ai_confirm_danger() -> String { "workspace".into() }
 fn default_ui_scale() -> u32 { 100 }
 fn default_sidebar_width() -> f64 { 216.0 }
 fn default_file_list_ratio() -> f64 { 60.0 }
@@ -109,10 +161,15 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             language: "zh-CN".into(), reading_align: "justify".into(), motion: "system".into(), pandoc_path: String::new(), word_reference: String::new(), render_width: 80, reading_positions: std::collections::BTreeMap::new(),
-            theme: "system".into(), code_theme: "light".into(), default_mode: "edit".into(), show_source: default_show_source(), split: default_split(),
+            theme: "system".into(), code_theme: "light".into(), default_mode: "edit".into(), show_source: default_show_source(), split: default_split(), split_tex: default_split(), split_html: default_split(),
             paper_enabled: false, paper_zoom: default_paper_zoom(), paper_layout: "continuous".into(), paper_align: "justify".into(), image_layout: "fit".into(), sidebar_width: default_sidebar_width(), file_list_ratio: default_file_list_ratio(), outline_collapsed: false,
             font_body: String::new(), font_mono: String::new(), font_size: default_font_size(), font_unit: "px".into(), sidebar_visible: true, toolbar_visible: true, last_view: None, line_height: default_line_height(),
-            recent: Vec::new(), recent_folders: Vec::new(), last_session: None, backup_count: default_backup_count(), ui_scale: default_ui_scale(), last_update_check: 0, shortcuts: std::collections::BTreeMap::new(),
+            recent: Vec::new(), recent_folders: Vec::new(), last_session: None, backup_count: default_backup_count(), ui_scale: default_ui_scale(), last_update_check: 0, aux_views: std::collections::BTreeMap::new(),
+            tex_output_dir: String::new(), tex_engine: default_tex_engine(), tex_shell_escape: false,
+            shortcuts: std::collections::BTreeMap::new(),
+            ai_enabled: false, ai_dsh_path: String::new(), ai_dsh_home: String::new(), ai_permission_mode: default_ai_permission_mode(), ai_approval: default_ai_approval(),
+            ai_model: String::new(), ai_reasoning: String::new(), ai_panel_visible: false, ai_panel_width: default_ai_panel_width(), ai_auto_compile: default_ai_auto_compile(), ai_keep_tex_panels: default_ai_keep_tex_panels(), ai_mcp_enabled: default_ai_mcp_enabled(), ai_confirm_danger: default_ai_confirm_danger(),
+            ai_template_dir: String::new(), ai_last_template: String::new(),
         }
     }
 }
@@ -242,29 +299,29 @@ pub fn rotate_backup(path: String, copies: u32) -> Result<Option<String>, String
     Ok(Some(backup.to_string_lossy().into_owned()))
 }
 // S-41：在 HKCU 注册 `.md` 文件关联，双击用本程序打开；不需要管理员权限。
-// 已存在 HKCU 关联时先备份到 `.mdre-backup`，便于撤销。
+// 已存在 HKCU 关联时先备份到 `.markflowaw-backup`，便于撤销。
 #[tauri::command]
 pub fn register_file_association(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<String, String> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     let exe = std::env::current_exe().map_err(|error| error.to_string())?;
     let exe = exe.to_string_lossy().into_owned();
     // 文档图标独立于应用 Logo，保留折角纸张设计；随应用内嵌、无需联网。
-    let icon = settings_root(&app, &window)?.join("mdre-document-v2.ico");
+    let icon = settings_root(&app, &window)?.join("markflowaw-document-v2.ico");
     crate::persistence::atomic_write(&icon, include_bytes!("../icons/document.ico"))?;
     let existing = read_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.md", "")
         .ok()
         .flatten();
     let mut note = String::new();
     if let Some(prog_id) = existing.as_deref() {
-        if !prog_id.starts_with(".mdre") {
-            let _ = set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.mdre-backup", "", prog_id);
-            note = format!("已记录原有 .md 关联（{prog_id}）到 .mdre-backup");
+        if !prog_id.starts_with(".markflowaw") {
+            let _ = set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.markflowaw-backup", "", prog_id);
+            note = format!("已记录原有 .md 关联（{prog_id}）到 .markflowaw-backup");
         }
     }
-    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.mdre.md", "", "MDRE Markdown 文档")?;
-    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.mdre.md\DefaultIcon", "", &format!("\"{}\",0", icon.display()))?;
-    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.mdre.md\shell\open\command", "", &format!("\"{exe}\" \"%1\""))?;
-    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.md", "", ".mdre.md")?;
+    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.markflowaw.md", "", "MarkFlow AW Markdown 文档")?;
+    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.markflowaw.md\DefaultIcon", "", &format!("\"{}\",0", icon.display()))?;
+    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.markflowaw.md\shell\open\command", "", &format!("\"{exe}\" \"%1\""))?;
+    set_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.md", "", ".markflowaw.md")?;
     // 告知资源管理器重新读取关联图标，不删除全局缓存或重启 Explorer。
     unsafe { windows::Win32::UI::Shell::SHChangeNotify(windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED, windows::Win32::UI::Shell::SHCNF_IDLIST, None, None); }
     Ok(if note.is_empty() { format!("已注册 .md 文件关联：{exe}") } else { format!("已注册 .md 文件关联：{exe}；{note}") })
@@ -287,8 +344,8 @@ pub fn open_settings_directory(app: tauri::AppHandle, window: tauri::WebviewWind
 pub fn file_association_status() -> Result<Option<String>, String> {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
     let current = read_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.md", "")?;
-    let command = read_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.mdre.md\shell\open\command", "")?;
-    if current.as_deref() == Some(".mdre.md") { return Ok(command); }
+    let command = read_registry_string(HKEY_CURRENT_USER, r"Software\Classes\.markflowaw.md\shell\open\command", "")?;
+    if current.as_deref() == Some(".markflowaw.md") { return Ok(command); }
     Ok(None)
 }
 fn registry_key(path: &str) -> Vec<u16> { path.encode_utf16().chain(Some(0)).collect() }
@@ -352,9 +409,9 @@ pub fn read_document_image(window: tauri::WebviewWindow, path: String, relative:
     crate::persistence::read_image(window, parent, name)
 }
 pub(crate) fn dialog(filter_index: u32, title: &str, suggested: Option<&str>, save: bool, extension: &str, owner: Option<windows::Win32::Foundation::HWND>) -> Option<String> {
-    let filter_text = match extension { "docx" => "Word 文档\0*.docx\0\0", "exe" => "Pandoc 程序\0pandoc.exe\0\0", "image" => "图片\0*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp;*.svg\0所有文件\0*.*\0\0", "html" => "HTML\0*.html;*.htm\0所有文件\0*.*\0\0", "pdf" => "PDF\0*.pdf\0所有文件\0*.*\0\0", "zip" => "Zip 压缩包\0*.zip\0所有文件\0*.*\0\0",
+    let filter_text = match extension { "docx" => "Word 文档\0*.docx\0\0", "exe" => "Pandoc 程序\0pandoc.exe\0\0", "image" => "图片\0*.png;*.jpg;*.jpeg;*.jpe;*.gif;*.webp;*.bmp;*.svg;*.ico\0所有文件\0*.*\0\0", "html" => "HTML\0*.html;*.htm\0所有文件\0*.*\0\0", "pdf" => "PDF\0*.pdf\0所有文件\0*.*\0\0", "zip" => "Zip 压缩包\0*.zip\0所有文件\0*.*\0\0", "xlsx" => "Excel 工作簿\0*.xlsx\0所有文件\0*.*\0\0",
         // v0.3.0：打开任意支持的文档；txt/代码可编辑，pdf/docx 只读查看。
-        "any" => "支持的文档\0*.md;*.markdown;*.txt;*.pdf;*.docx;*.doc;*.py;*.m;*.json;*.yaml;*.yml;*.js;*.mjs;*.ts;*.tsx;*.c;*.h;*.cpp;*.hpp;*.rs;*.go;*.java;*.cs;*.sh;*.ps1;*.bat;*.sql;*.html;*.css;*.xml;*.toml;*.ini;*.tex;*.r;*.lua;*.rb;*.php;*.vue;*.scss;*.less;*.lua;*.pl;*.kt;*.swift;*.jl\0所有文件\0*.*\0\0",
+        "any" => "支持的文档\0*.md;*.markdown;*.txt;*.log;*.pdf;*.docx;*.doc;*.png;*.jpg;*.jpeg;*.jpe;*.webp;*.gif;*.bmp;*.svg;*.ico;*.xlsx;*.xlsm;*.csv;*.tsv;*.tab;*.ipynb;*.mp3;*.wav;*.m4a;*.aac;*.ogg;*.flac;*.mp4;*.webm;*.m4v;*.mov;*.py;*.m;*.json;*.yaml;*.yml;*.js;*.mjs;*.ts;*.tsx;*.c;*.h;*.cpp;*.hpp;*.rs;*.go;*.java;*.cs;*.sh;*.ps1;*.bat;*.sql;*.html;*.htm;*.css;*.xml;*.toml;*.ini;*.tex;*.r;*.lua;*.rb;*.php;*.vue;*.scss;*.less;*.pl;*.kt;*.swift;*.jl\0所有文件\0*.*\0\0",
         "text" => "文本文件\0*.md;*.markdown;*.txt;*.log;*.json;*.yaml;*.yml;*.py;*.js;*.ts;*.c;*.h;*.cpp;*.rs;*.go;*.java;*.cs;*.sh;*.ps1;*.sql;*.html;*.css;*.xml;*.toml;*.ini;*.tex;*.r;*.lua;*.rb;*.php\0所有文件\0*.*\0\0",
         _ => "Markdown\0*.md;*.markdown;*.txt\0所有文件\0*.*\0\0" };
     let filter: Vec<u16> = crate::i18n::text(filter_text).encode_utf16().collect();
@@ -445,6 +502,8 @@ pub fn pick_export(window: tauri::WebviewWindow, format: String, suggested: Opti
         "pdf" => "导出 PDF",
         // 0.2.5：可分享副本保存为 zip。
         "zip" => "导出可分享副本（Zip）",
+        // 0.3.4：只读 XLSX 查看器的有限内存编辑只能另存轻量副本，不覆盖原文件。
+        "xlsx" => "另存 XLSX 轻量副本",
         _ => return Err("导出格式无效".into()),
     };
     let owner = window.hwnd().ok().map(|handle| windows::Win32::Foundation::HWND(handle.0 as _));
@@ -496,6 +555,37 @@ pub fn write_export_binary(path: String, base64: String) -> Result<u64, String> 
     let written = std::fs::metadata(&target).map_err(|error| error.to_string())?;
     if written.len() != bytes.len() as u64 { return Err("可分享副本写入校验失败".into()); }
     Ok(written.len())
+}
+// 0.3.4：XLSX 查看器“另存副本”。只接受 .xlsx 目标、拒绝覆盖原文件，原子落盘后回读逐字节校验。
+fn canonical_for_guard(path: &Path) -> Option<String> {
+    let resolved = if path.exists() {
+        std::fs::canonicalize(path).ok()?
+    } else {
+        let parent = std::fs::canonicalize(path.parent()?).ok()?;
+        parent.join(path.file_name()?.to_string_lossy().to_lowercase())
+    };
+    let text = resolved.to_string_lossy().replace('/', "\\");
+    Some(text.strip_prefix("\\\\?\\").unwrap_or(&text).to_lowercase())
+}
+#[tauri::command]
+pub fn save_xlsx_copy(path: String, base64: String, original: String) -> Result<u64, String> {
+    let target = PathBuf::from(&path);
+    let source = PathBuf::from(&original);
+    let is_xlsx = target.extension().and_then(|value| value.to_str()).map(|value| value.eq_ignore_ascii_case("xlsx")).unwrap_or(false);
+    if !target.is_absolute() || !is_xlsx { return Err("需要绝对的 .xlsx 副本路径".into()); }
+    if !source.is_absolute() || original.trim().is_empty() { return Err("原 XLSX 文件路径无效".into()); }
+    if let (Some(a), Some(b)) = (canonical_for_guard(&target), canonical_for_guard(&source)) {
+        if a == b { return Err("不能覆盖原 XLSX 文件，请为副本换一个文件名。".into()); }
+    }
+    if base64.is_empty() { return Err("导出数据为空".into()); }
+    let bytes = decode_base64(&base64)?;
+    if bytes.len() > 256 * 1024 * 1024 { return Err("XLSX 副本超过 256 MB，未写入".into()); }
+    if !bytes.starts_with(b"PK\x03\x04") { return Err("导出数据不是 XLSX 工作簿".into()); }
+    crate::persistence::atomic_write(&target, &bytes)?;
+    // 写盘后回读并与生成的字节比对，避免只按声明长度判断导致静默损坏。
+    let written = std::fs::read(&target).map_err(|error| error.to_string())?;
+    if written != bytes { return Err("XLSX 副本写入后回读校验失败，请检查磁盘空间后重试".into()); }
+    Ok(written.len() as u64)
 }
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
@@ -556,6 +646,11 @@ pub fn pick_word(window: tauri::WebviewWindow, kind: String) -> Result<Option<St
 fn normalized(mut settings: Settings) -> Settings {
     settings.recent.truncate(RECENT_LIMIT);
     if !valid_paper_zoom(settings.paper_zoom) { settings.paper_zoom = default_paper_zoom(); }
+    // v0.3.2：手改或旧版本留下的非法 AI 设置按默认值修正，避免阻塞后续保存。
+    if !["read-only", "workspace-write", "danger-full-access"].contains(&settings.ai_permission_mode.as_str()) { settings.ai_permission_mode = default_ai_permission_mode(); }
+    if !["ask", "auto"].contains(&settings.ai_approval.as_str()) { settings.ai_approval = default_ai_approval(); }
+    if !["workspace", "always", "never"].contains(&settings.ai_confirm_danger.as_str()) { settings.ai_confirm_danger = default_ai_confirm_danger(); }
+    if !(360.0..=640.0).contains(&settings.ai_panel_width) { settings.ai_panel_width = default_ai_panel_width(); }
     settings
 }
 #[tauri::command]
@@ -604,10 +699,25 @@ pub fn write_settings(app: tauri::AppHandle, window: tauri::WebviewWindow, state
     if let Some(session) = &settings.last_session {
         if !["files", "outline"].contains(&session.sidebar_tab.as_str()) { return Err("上次侧栏状态无效".into()); }
     }
+    // v0.3.2：AI 设置只接受已知枚举与范围；路径长度受限，避免坏配置阻塞设置写入。
+    if !["read-only", "workspace-write", "danger-full-access"].contains(&settings.ai_permission_mode.as_str()) { return Err("AI 默认权限无效".into()); }
+    if !["ask", "auto"].contains(&settings.ai_approval.as_str()) { return Err("AI 审批策略无效".into()); }
+    if !["workspace", "always", "never"].contains(&settings.ai_confirm_danger.as_str()) { return Err("AI 危险动作确认策略无效".into()); }
+    if !(360.0..=640.0).contains(&settings.ai_panel_width) { return Err("AI 面板宽度需在 360–640 px 之间".into()); }
+    if settings.ai_dsh_path.len() > 4096 || settings.ai_dsh_home.len() > 4096 || settings.ai_template_dir.len() > 4096 {
+        return Err("AI 路径过长".into());
+    }
     crate::persistence::atomic_write(&settings_root(&app, &window)?.join("settings.json"), &serde_json::to_vec(&settings).map_err(|error| error.to_string())?)?;
     crate::i18n::set_language(&settings.language);
     for label in ["main", "settings", "help", "shortcuts"] { if label != window.label() { let _ = app.emit_to(label, "settings-changed", ()); } }
     Ok(())
+}
+
+/// AI 回答中的“文件:行”引用在打开前确认目标确为已存在文件，避免把说明文字误判为可打开链接。
+#[tauri::command]
+pub fn path_is_file(path: String) -> bool {
+    let candidate = std::path::Path::new(&path);
+    candidate.is_absolute() && candidate.is_file()
 }
 
 #[cfg(test)]
@@ -633,6 +743,25 @@ mod tests {
             assert_eq!(output["font_size"], 18.0);
             assert_eq!(output["line_height"], 2.0);
         }
+    }
+    #[test]
+    fn tex_settings_defaults_and_legacy_compatibility() {
+        let defaults = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(defaults["tex_output_dir"], "");
+        assert_eq!(defaults["tex_engine"], "auto");
+        assert_eq!(defaults["tex_shell_escape"], false);
+        // 旧配置没有 tex_* 字段时按默认值读取，其余字段不受影响。
+        let legacy: Settings = serde_json::from_str(r#"{"theme":"dark","pandoc_path":"D:\\Pandoc\\pandoc.exe"}"#).unwrap();
+        assert!(legacy.tex_output_dir.is_empty());
+        assert_eq!(legacy.tex_engine, "auto");
+        assert!(!legacy.tex_shell_escape);
+        assert_eq!(legacy.theme, "dark");
+        // 自定义值可正常序列化往返。
+        let custom: Settings = serde_json::from_str(r#"{"tex_output_dir":"D:\\tex-out","tex_engine":"xelatex","tex_shell_escape":true}"#).unwrap();
+        let saved = serde_json::to_value(&custom).unwrap();
+        assert_eq!(saved["tex_output_dir"], "D:\\tex-out");
+        assert_eq!(saved["tex_engine"], "xelatex");
+        assert_eq!(saved["tex_shell_escape"], true);
     }
     #[test]
     fn source_visibility_settings_roundtrip() {
@@ -705,5 +834,3 @@ mod tests {
         assert_ne!(fingerprint_bytes(b"abc"), fingerprint_bytes(b"abd"));
     }
 }
-
-

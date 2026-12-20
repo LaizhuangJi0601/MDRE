@@ -23,6 +23,8 @@ export function toVisualPixels(style: number) { return style * uiScale(); }
 export function applyUiScale(value = uiScalePercent()) {
   const percent = normalizeUiScale(value);
   document.documentElement.style.setProperty('--ui-scale', String(percent / 100));
+  // 顶栏三块必须共用同一视觉高度：侧栏整体参与界面缩放，因此其标题行的样式尺寸要按缩放倒数抵消。
+  document.documentElement.style.setProperty('--ui-scale-inv', String(100 / percent));
   document.documentElement.dataset.uiScale = String(percent);
   return percent;
 }
@@ -32,10 +34,10 @@ export function applyUiScale(value = uiScalePercent()) {
 export function setupUiScaleWheel(options: { onChange?: (percent: number) => void; exclude?: (event: WheelEvent) => boolean } = {}) {
   let accumulator = 0;
   const handler = (event: WheelEvent) => {
-    if (!event.ctrlKey || event.defaultPrevented) return;
-    if (event.target instanceof Element && event.target.closest('#pdf-view')) return;
-    if (options.exclude?.(event)) return;
+    // v0.3.1：界面缩放改为 Ctrl+Shift+滚轮，Ctrl+滚轮留给 PDF/图片/Word/表格等文档缩放。
+    if (!event.ctrlKey || !event.shiftKey || event.defaultPrevented) return;
     event.preventDefault();
+    event.stopPropagation();
     accumulator += event.deltaY;
     if (Math.abs(accumulator) < 40) return;
     const direction = accumulator > 0 ? -1 : 1;

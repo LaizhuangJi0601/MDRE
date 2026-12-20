@@ -15,7 +15,7 @@ type WidthAction = 'equal' | 'fit' | 'auto';
 
 export function initTableContextMenu(): void {
   editorContextHooks.push(info => {
-    try { extendTableMenu(info); } catch (reason) { console.error('MDRE 表格右键菜单扩展失败', reason); }
+    try { extendTableMenu(info); } catch (reason) { console.error('MarkFlow AW 表格右键菜单扩展失败', reason); }
   });
 }
 

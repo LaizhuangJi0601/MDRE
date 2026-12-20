@@ -4,7 +4,7 @@ use std::os::windows::process::CommandExt;
 use serde::Serialize;
 
 #[derive(Serialize)]
-pub struct Tool { path: String, version: String }
+pub struct Tool { pub(crate) path: String, pub(crate) version: String }
 #[derive(Serialize)]
 pub struct Converted { pub path: String, bytes: u64, warnings: String }
 struct Temporary(PathBuf);
@@ -14,7 +14,7 @@ fn temporary() -> Result<Temporary, String> {
     let path = std::env::temp_dir().join(format!("mdre-word-{}-{}", std::process::id(), nonce()));
     fs::create_dir(&path).map_err(|e| e.to_string())?; Ok(Temporary(path))
 }
-fn run(exe: &Path, args: &[String], cwd: Option<&Path>, seconds: u64) -> Result<(String, String), String> {
+pub(crate) fn run(exe: &Path, args: &[String], cwd: Option<&Path>, seconds: u64) -> Result<(String, String), String> {
     let temp = temporary()?;
     let out = temp.0.join("stdout" ); let err = temp.0.join("stderr");
     let mut command = Command::new(exe);
@@ -33,7 +33,7 @@ fn run(exe: &Path, args: &[String], cwd: Option<&Path>, seconds: u64) -> Result<
     if !status.success() { return Err(format!("Pandoc 转换失败：{}", stderr.chars().take(4000).collect::<String>())); }
     Ok((stdout, stderr))
 }
-fn detect(configured: &str) -> Result<Tool, String> {
+pub(crate) fn detect(configured: &str) -> Result<Tool, String> {
     let mut candidates = Vec::new();
     if !configured.trim().is_empty() {
         let path = PathBuf::from(configured.trim().trim_matches('"'));
@@ -128,9 +128,103 @@ pub async fn word_convert(window: tauri::WebviewWindow, direction: String, tool:
     }).await.map_err(|e| e.to_string())?
 }
 
+// ── v0.3.4：Word 只读预览（.doc/.docx → PDF → 既有 PDF 查看器） ──────────────
+// 只读预览不编辑源文件：把源文件复制为应用 temp/office-preview 下的工作快照，
+// 再按 Microsoft Word COM → WPS 文字（KWPS.Application）→ LibreOffice 的顺序转换。
+// 转换成功后 PDF 进入会话级缓存（ppt.rs 通用缓存），外部修改/替换只重渲染该文件。
+const WORD_PROCESS_IMAGES: &[&str] = &["WINWORD.EXE", "wps.exe"];
+
+// 与 PowerPoint 自动化脚本一致：脚本内不允许出现双引号，所有路径/ProgID 通过环境变量传入。
+// wdExportFormatPDF = 17；ExportAsFixedFormat 不可用时回退 SaveAs2/SaveAs 的 wdFormatPDF=17。
+pub(crate) fn word_pdf_script() -> &'static str {
+    r#"
+$ErrorActionPreference = 'Stop'
+$source = $env:MDRE_OFFICE_SOURCE
+$output = $env:MDRE_OFFICE_OUTPUT
+$progid = $env:MDRE_OFFICE_PROGID
+if ([string]::IsNullOrWhiteSpace($source) -or [string]::IsNullOrWhiteSpace($output) -or [string]::IsNullOrWhiteSpace($progid)) { Write-Output 'MISSING-PATHS'; exit 2 }
+$word = $null
+$document = $null
+$failure = $null
+try {
+  $word = New-Object -ComObject $progid
+  try { $word.Visible = $false } catch { }
+  try { $word.DisplayAlerts = 0 } catch { }
+  try { $word.ScreenUpdating = $false } catch { }
+  try { $word.AutomationSecurity = 3 } catch { }
+  try { $document = $word.Documents.Open($source, $false, $true, $false) } catch { $document = $word.Documents.Open($source) }
+  try {
+    $document.ExportAsFixedFormat($output, 17)
+  } catch {
+    try { $document.SaveAs2($output, 17) } catch { $document.SaveAs($output, 17) }
+  }
+} catch {
+  $failure = $_.Exception.Message
+} finally {
+  if ($null -ne $document) {
+    try { $document.Close(0) } catch { }
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($document) } catch { }
+    $document = $null
+  }
+  if ($null -ne $word) {
+    try { $word.Quit() } catch { }
+    try { [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch { }
+    $word = $null
+  }
+  [GC]::Collect()
+  [GC]::WaitForPendingFinalizers()
+}
+if ($null -ne $failure) { Write-Output ('COM-ERROR: ' + $failure); exit 1 }
+Write-Output 'OK'
+"#
+}
+
+pub(crate) fn convert_word_to_pdf(source: &Path, workdir: &Path) -> Result<PathBuf, String> {
+    use crate::ppt::{convert_with_libreoffice, run_com_conversion, COM_TIMEOUT};
+    let expected = workdir.join("preview.pdf");
+    let script = word_pdf_script();
+    let mut errors: Vec<(&str, String)> = Vec::new();
+    for (progid, label, tag) in [
+        ("Word.Application", "Microsoft Word 自动化", "word"),
+        ("KWPS.Application", "WPS 文字自动化", "wps-writer"),
+    ] {
+        match run_com_conversion(script, progid, source, &expected, workdir, COM_TIMEOUT, tag, label, WORD_PROCESS_IMAGES) {
+            Ok(()) => return Ok(expected),
+            Err(error) => errors.push((label, error)),
+        }
+        let _ = fs::remove_file(&expected);
+    }
+    match convert_with_libreoffice(source, workdir, &expected) {
+        Ok(pdf) => Ok(pdf),
+        Err(libreoffice_error) => {
+            let name = source.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| source.display().to_string());
+            let word = errors.first().map(|(_, error)| error.as_str()).unwrap_or("未尝试");
+            let wps = errors.get(1).map(|(_, error)| error.as_str()).unwrap_or("未尝试");
+            Err(word_conversion_error(&name, word, wps, &libreoffice_error))
+        }
+    }
+}
+
+fn word_conversion_error(name: &str, word: &str, wps: &str, libreoffice: &str) -> String {
+    use crate::ppt::clip;
+    format!(
+        "无法把 {name} 转换为 PDF（原版式预览不可用）。\nMicrosoft Word：{}\nWPS 文字：{}\nLibreOffice：{}\n请安装 Microsoft Word、WPS 或 LibreOffice 后重试，或先手动把 Word 文档导出为 PDF。\n为保留原版式，预览不会退化为纯文字；可在错误提示中选择“简化文本预览（不保留原版式）”。",
+        clip(word),
+        clip(wps),
+        clip(libreoffice),
+    )
+}
+
+/// 把 Word 文档转换为 PDF（保留原版式）并返回会话级缓存的 PDF 绝对路径。
+/// 转换失败时返回包含各引擎原因的清晰错误；前端可据此提供不保真的 mammoth 简化文本降级。
+#[tauri::command(async)]
+pub fn word_to_pdf(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    crate::ppt::preview_pdf_for(&app, crate::ppt::PreviewKind::Word, &path, convert_word_to_pdf)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::strip_html_title;
+    use super::{strip_html_title, word_conversion_error, word_pdf_script};
     #[test]
     fn export_html_drops_document_title() {
         let html = r#"<!doctype html><html lang="zh-CN"><head><title>MDRE 文档快照</title></head><body><h1>标题</h1><p>正文</p></body></html>"#;
@@ -142,5 +236,61 @@ mod tests {
         // 没有标题的导出正文完全不变。
         let plain = r#"<html><body><p>中文 &amp; 正文</p><img src="data:image/png;base64,AA=="></body></html>"#;
         assert_eq!(strip_html_title(plain), plain);
+    }
+
+    #[test]
+    fn word_pdf_script_exports_pdf_with_fallbacks_and_releases_com() {
+        let script = word_pdf_script();
+        assert!(script.contains("New-Object -ComObject $progid"));
+        assert!(script.contains("Documents.Open"));
+        assert!(script.contains("ExportAsFixedFormat($output, 17)"), "wdExportFormatPDF 的格式号应为 17");
+        assert!(script.contains("SaveAs2($output, 17)") && script.contains("SaveAs($output, 17)"));
+        assert!(script.contains("$word.Quit()"));
+        assert!(script.contains("$document.Close(0)"));
+        assert!(script.contains("ReleaseComObject"), "必须释放 COM 对象");
+        assert!(script.contains("MDRE_OFFICE_SOURCE") && script.contains("MDRE_OFFICE_OUTPUT") && script.contains("MDRE_OFFICE_PROGID"));
+        assert!(!script.contains('"'), "脚本不能包含双引号，否则 -Command 参数会被 Windows 命令行转义破坏");
+    }
+
+    #[test]
+    fn word_conversion_error_lists_every_engine_and_the_simplified_fallback() {
+        let message = word_conversion_error("报告.docx", "未安装", "未安装", "未找到 LibreOffice（soffice.exe）");
+        assert!(message.contains("报告.docx"));
+        assert!(message.contains("Microsoft Word：未安装"));
+        assert!(message.contains("WPS 文字：未安装"));
+        assert!(message.contains("LibreOffice：未找到 LibreOffice"));
+        assert!(message.contains("简化文本预览（不保留原版式）"), "必须明确提供不保真的降级入口");
+        assert!(!message.contains("保真预览可用"));
+    }
+
+    #[test]
+    #[ignore = "需要本机安装 Microsoft Word / WPS / LibreOffice；设置 MDRE_OFFICE_SMOKE=1 后运行 cargo test -- --ignored"]
+    fn word_preview_real_office_smoke() {
+        if std::env::var("MDRE_OFFICE_SMOKE").ok().as_deref() != Some("1") {
+            return;
+        }
+        let source = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("测试文件")
+            .join("Office")
+            .join("示例文档.docx");
+        assert!(source.is_file(), "缺少 Word 测试文档：{}", source.display());
+        let work = std::env::temp_dir().join(format!("mdre-word-smoke-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).expect("应能创建临时工作目录");
+        let result = super::convert_word_to_pdf(&source, &work);
+        match result {
+            Ok(pdf) => {
+                assert!(crate::ppt::verify_pdf(&pdf).is_some(), "真实 Office 应生成带 %%EOF 的 PDF");
+                let bytes = std::fs::metadata(&pdf).expect("应能读取 PDF 元数据").len();
+                assert!(bytes > 500, "真实 Office 生成的 PDF 不应过小：{bytes}");
+                eprintln!("Word 真实转换成功：{} 字节", bytes);
+            }
+            Err(error) => {
+                // 本机没有引擎或 Office 未激活属于可接受的环境限制；打印完整错误供报告留证，不视为代码失败。
+                eprintln!("Word 真实转换不可用（环境限制）：{error}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 }

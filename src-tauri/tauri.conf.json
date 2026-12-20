@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MDRE",
-  "version": "0.3.0",
-  "identifier": "local.mdre.prototype",
+  "productName": "MarkFlow AW",
+  "mainBinaryName": "MarkFlowAW",
+  "version": "0.3.4",
+  "identifier": "com.markflow.aw",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:1420"
@@ -11,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MDRE",
+        "title": "MarkFlow AW",
         "width": 1440,
         "height": 960,
         "minWidth": 900,
@@ -20,12 +21,21 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: asset: http://asset.localhost https:; media-src 'self' https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https:"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' http://asset.localhost; style-src 'self' 'unsafe-inline' http://asset.localhost; img-src 'self' data: blob: asset: http://asset.localhost https:; media-src 'self' blob: http://asset.localhost https:; font-src 'self' data: http://asset.localhost; connect-src 'self' ipc: http://ipc.localhost http://asset.localhost https: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:*; frame-src 'self' http://asset.localhost",
+      "dangerousDisableAssetCspModification": true,
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "**"
+        ]
+      }
     }
   },
   "bundle": {
     "active": false,
-    "icon": ["icons/icon.ico", "icons/icon.png"]
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
   }
 }
-

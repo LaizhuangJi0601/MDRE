@@ -152,7 +152,7 @@ export async function staticHtml(source: string, resolve?: (src: string) => Prom
     inline.children[0].content=inline.children[0].content.slice(task[0].length);
   }
   container.innerHTML = markdown.renderer.render(tokens,markdown.options,env);
-  // v0.2.5：列宽注释只参与排版计算，导出快照中不保留 MDRE 私有注释。
+  // v0.2.5：列宽注释只参与排版计算，导出快照中不保留 MarkFlow AW 私有注释。
   for (const node of Array.from(container.childNodes)) {
     if (node.nodeType === Node.COMMENT_NODE && /^\s*mdre:table-widths\s*:/.test((node as Comment).data)) node.remove();
   }
@@ -239,5 +239,5 @@ export async function staticHtml(source: string, resolve?: (src: string) => Prom
   const body=container.innerHTML;
   // CSSOM 序列化后再进行属性转义，字体名中的引号不会破坏快照 HTML。
   const style=markdown.utils.escapeHtml(styling.style.cssText);
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><title>MDRE 文档快照</title><style>${printCss}\n${codeThemeCss}</style><style>${mathCss}</style><body style="${style}">${body}</body></html>`;
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:"><title>MarkFlow AW 文档快照</title><style>${printCss}\n${codeThemeCss}</style><style>${mathCss}</style><body style="${style}">${body}</body></html>`;
 }

@@ -21,16 +21,16 @@ const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase()
 export function setupHelp(options: HelpOptions) {
   const {documents,references}=options;
   const definitions=[
-    {label:'使用指南',description:'文件、编辑与导出',pattern:/(?:MDRE使用|usage)\.md$/},
-    {label:'语法参考',description:'Markdown 与 HTML',pattern:/(?:MDRE语法|syntax)\.md$/},
-    {label:'声明与许可',description:'组件、依赖与授权',pattern:/(?:MDRE声明|third-party-notices|notices)\.md$/},
+    {label:'使用指南',description:'文件、编辑与导出',pattern:/(?:MarkFlow AW使用|MDRE使用|usage)\.md$/},
+    {label:'语法参考',description:'Markdown 与 HTML',pattern:/(?:MarkFlow AW语法|MDRE语法|syntax)\.md$/},
+    {label:'声明与许可',description:'组件、依赖与授权',pattern:/(?:MarkFlow AW声明|MDRE声明|third-party-notices|notices)\.md$/},
   ];
   const entries=definitions.map(entry=>({...entry,path:Object.keys(documents).find(path=>!path.includes('/en/')&&entry.pattern.test(path))!})).filter(entry=>entry.path);
   const usagePath=entries.find(entry=>entry.label==='使用指南')?.path;
   if(!usagePath)throw new Error('使用指南资源缺失。');
   const usage:string=usagePath;
   const dialog=document.createElement('dialog');dialog.id='help-dialog';dialog.dataset.cancel='help-close';dialog.setAttribute('aria-labelledby','help-title');
-  dialog.innerHTML=`<h3 id="help-title">MDRE 帮助</h3>
+  dialog.innerHTML=`<h3 id="help-title">MarkFlow AW 帮助</h3>
     <div class="help-search"><label for="help-filter">搜索文档</label><input id="help-filter" type="search" placeholder="搜索当前文档的功能、操作或语法" autocomplete="off"><span id="help-search-status" role="status" aria-live="polite"></span></div>
     <div class="help-layout"><aside class="help-sidebar"><nav class="help-documents" aria-label="帮助文档"></nav><div class="help-toc-label">本页目录</div><nav id="help-toc" aria-label="本页目录"></nav></aside>
     <article id="help-content" aria-label="帮助正文" tabindex="0"></article></div>

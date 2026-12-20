@@ -1,4 +1,4 @@
-// 文件格式模块：纯前端代码编辑器（CodeMirror 6 外壳），供桌面主窗口与插件 webview 共用（MDRE 0.3.0）。
+// 文件格式模块：纯前端代码编辑器（CodeMirror 6 外壳），供桌面主窗口与插件 webview 共用（MarkFlow AW 0.3.0）。
 // 纯模块：不访问 Tauri/vscode API、不 import 项目内其他文件；字体/主题/行距全部由 appearance() 注入。
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, rectangularSelection, crosshairCursor } from '@codemirror/view';
 import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';

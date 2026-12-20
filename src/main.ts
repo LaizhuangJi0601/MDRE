@@ -2,6 +2,7 @@ import {setupLanguage,t} from './i18n/ui';
 import { openShortcuts } from './ui/shortcuts';
 import {setupMotion,applyMotion,departSurface,highlightTarget,crossfade,revealSurface} from './ui/motion';
 import { setupExternalSync } from './external-sync';
+import { appLog } from './ai/log';
 import { batchHeading, batchConvert } from './batch';
 import { setupReadingWidth, setupWord } from './v026';
 import { setupTableSelection } from './ui/table-selection';
@@ -24,6 +25,7 @@ import { splitListItem, liftListItem } from 'prosemirror-schema-list';
 import { Fragment, Slice } from 'prosemirror-model';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
 import type { MarkType, Node as PMNode } from 'prosemirror-model';
 import { markdownDocumentTarget, normalize, parse, resolveAnchor, schema, markdown, type Atom, type Block, type Model } from './model';
 import { difference, renderedEdit, setImageWidth, setInlineHtml, splitParagraph, joinParagraph, setHeading, swapSibling, toggleTask, type Patch } from './edits';
@@ -43,13 +45,13 @@ import { groupToolbar } from './ui/toolbar';
 import { setupFiles } from './ui/files';
 import { icon, type Icon } from './ui/icons';
 import { setupMenus, setupTooltips, setupWindowControls } from './ui/chrome';
-import { applyUiScale, setupUiScaleWheel } from './ui/ui-scale';
+import { applyUiScale, setupUiScaleWheel, uiScale } from './ui/ui-scale';
 import { setupUpdateIndicator } from './ui/update';
 import { captureView, restoreView, divider, applyFocusMode } from './ui/layout';
 import { ScrollSync } from './ui/scroll';
 import { setupDefaultMode, setupTheme } from './ui/theme';
 import { searchPlugin, find, replaceAll, replaceCurrent } from './ui/search';
-import { AuxViews } from './ui/auxview';
+import { AuxViews, type TexCompileResult } from './ui/auxview';
 import { detectFileKind, supportedCodeExtensions } from './formats';
 import './formats/formats.css';
 import './pdf/viewer.css';
@@ -64,12 +66,19 @@ import 'katex/dist/katex.min.css';
 import { inlineEditor } from './ui/inline-editor';
 import { diagramView } from './ui/diagram-view';
 import { setupColorPicker } from './ui/color-picker';
+import { setupAiPanel } from './ai/panel';
+import { setupMcp, scheduleMcpState } from './ai/mcp';
+import { CAPABILITIES } from './ai/capabilities';
+import './ai/ai.css';
+import { countMarkdown, countText, type TextCounts } from './text-counts';
+import { conciseNotice } from './ui/notices';
 
 import { colorTransaction } from './ui/color-format';
 import { contextMenu, type ContextItem } from './ui/context-menu';
 import { positionDialog } from './ui/dialogs';
 import { notifyDocument, pasteInterceptors, menuPasteHandlers, editorContextHooks, provideV025Env, callV025Api } from './v025/runtime';
 import { initV025 } from './v025';
+import { bytesToBase64 } from './v025/share/bytes';
 
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = shell;
 groupToolbar();
@@ -80,6 +89,25 @@ $('panes').append($('welcome'));
 $('sidebar-title').textContent = '';
 $('sidebar-title').append(document.querySelector<HTMLElement>('.sidebar-actions')!);
 $('sidebar-title').setAttribute('aria-label', '侧栏文件操作');
+// 第二轮反馈：窗口标题始终相对整个窗口水平居中；根据左侧菜单/版本与右侧窗口按钮的占用动态限宽，避免重叠。
+const titleDrag = document.querySelector<HTMLElement>('.title-drag');
+function fitWindowTitle() {
+  if (!titleDrag) return;
+  const center = innerWidth / 2;
+  const menubar = document.getElementById('menubar')?.getBoundingClientRect();
+  const controls = document.querySelector('.window-controls')?.getBoundingClientRect();
+  if (!menubar || !controls) return;
+  const available = Math.max(72, 2 * Math.min(center - menubar.right, controls.left - center) - 24);
+  // title-drag 位于随界面缩放的标题栏内：可用宽度是缩放后的视觉像素，样式值须换算回缩放前单位。
+  titleDrag.style.maxWidth = `${Math.floor(Math.min(420, available) / uiScale())}px`;
+}
+window.addEventListener('resize', fitWindowTitle);
+if (typeof ResizeObserver !== 'undefined') {
+  const titleFitObserver = new ResizeObserver(fitWindowTitle);
+  const menubar = document.getElementById('menubar'); const controls = document.querySelector('.window-controls');
+  if (menubar) titleFitObserver.observe(menubar);
+  if (controls) titleFitObserver.observe(controls);
+}
 // 事件目标是 DOM 节点时不一定有 closest（例如文本节点或合成事件），统一用该助手避免抛错中断监听。
 const closestOf = <T extends Element = Element>(target: EventTarget | null, selector: string): T | null =>
   target instanceof Element ? target.closest<T>(selector) : null;
@@ -93,11 +121,57 @@ let sourceVisible = settings().last_view?.source ?? settings().show_source, sour
 const workspace = new Workspace();
 // v0.3.0：非 Markdown 文档视图（txt/代码/docx/pdf）在窗口初始化后创建，供 showDocument/status 使用。
 let auxViews: AuxViews | null = null;
+// v0.3.2：AI 右栏面板与主窗口的交互桥；未启用 AI 时只保留入口，不启动 dsh。
+let aiPanel: ReturnType<typeof setupAiPanel> = null;
+let aiTurnActive = false;
 let layoutRestore=0, readingInteraction=0;
 let restoringWorkspace = true;
 let externalSync: Awaited<ReturnType<typeof setupExternalSync>> | undefined;
 const workspaceRestoreErrors: string[] = [];
-const filesPanel = setupFiles({ open: openPath, activate: id => action(() => switchTo(id)), fail: reason => error(reason), reveal: () => { toggleOutline(false); status(); }, opened: updateRecentFolder, changed: () => { void rememberWorkspace().catch(reason => error(reason)); } });
+type FolderMemory = { files: string[]; active: string | null };
+const FOLDER_MEMORY_KEY = 'mdre.folder-memory.v1';
+let folderContextRoot: string | null = null;
+const folderMemoryKey = (path: string) => path.replace(/\\/g, '/').toLowerCase();
+const loadFolderMemories = (): Record<string, FolderMemory> => { try { const value = JSON.parse(localStorage.getItem(FOLDER_MEMORY_KEY) || '{}'); return value && typeof value === 'object' ? value : {}; } catch { return {}; } };
+const saveFolderMemory = (root = filesPanel?.root ?? folderContextRoot) => {
+  if (!root) return;
+  const files = [...workspace.documents.values()].filter(doc => !doc.welcome && doc.path).map(doc => doc.path!);
+  const active = workspace.active && !workspace.active.welcome ? workspace.active.path : null;
+  const memories = loadFolderMemories();
+  memories[folderMemoryKey(root)] = { files, active };
+  const keys = Object.keys(memories);
+  for (const key of keys.slice(0, Math.max(0, keys.length - 50))) delete memories[key];
+  try { localStorage.setItem(FOLDER_MEMORY_KEY, JSON.stringify(memories)); } catch { /* localStorage 不可用时只保留本次会话 */ }
+};
+const folderMemoryFor = (root: string | null): FolderMemory | null => root ? loadFolderMemories()[folderMemoryKey(root)] ?? null : null;
+const welcomeSession = () => { const doc = new DocumentSession(crypto.randomUUID(), '', { title: '欢迎页' }); doc.welcome = true; doc.readOnly = true; workspace.add(doc); switchTo(doc.id); return doc; };
+async function switchFolderContext(previous: string | null, next: string) {
+  if (previous) saveFolderMemory(previous);
+  const docs = [...workspace.documents.values()].filter(doc => !doc.welcome);
+  for (const doc of docs) {
+    await closeTab(doc.id);
+    if (workspace.documents.has(doc.id)) {
+      // 用户取消保存/关闭：回到原文件夹上下文。
+      if (previous) { folderContextRoot = previous; await filesPanel.openFolder(previous, false, true).catch(() => {}); }
+      return false;
+    }
+  }
+  const memory = folderMemoryFor(next);
+  for (const path of memory?.files ?? []) { try { await openPath(path, true); } catch { /* 文件可能已移动 */ } }
+  if (!workspace.documents.size) welcomeSession();
+  const active = memory?.active ? [...workspace.documents.values()].find(doc => samePath(doc.path, memory.active)) : null;
+  if (active) switchTo(active.id); else showDocument();
+  saveFolderMemory(next);
+  return true;
+}
+const filesPanel = setupFiles({ open: openPath, activate: id => action(() => switchTo(id)), closeDocument: async id => { await closeTab(id); }, createDocument: () => { newBlankTab(); }, fail: reason => error(reason), reveal: () => { toggleOutline(false); status(); }, opened: async path => { const previous = folderContextRoot; folderContextRoot = path; const switched = await switchFolderContext(previous, path); if (!switched) return; await updateRecentFolder(path); }, changed: () => { void rememberWorkspace().catch(reason => error(reason)); },
+  // v0.3.2：文件树“发送给 AI”把路径作为任务上下文交给面板。
+  sendToAi: (path, directory) => {
+    if (!aiPanel) { error('AI 面板尚未就绪'); return; }
+    aiPanel.open();
+    aiPanel.openTask('custom', { instruction: directory ? `请浏览文件夹并总结结构：${path}；不要修改文件。` : `请阅读并总结文件：${path}；不要修改文件。` });
+  },
+});
 // v0.3.0：非 Markdown 文档（txt/代码/docx/pdf）的视图与文件读取适配。
 const dataUrlToArrayBuffer = (dataUrl: string): ArrayBuffer => {
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
@@ -126,14 +200,72 @@ const readPdfRange = async (path: string, start: number, end: number): Promise<U
   const buffer = await invoke<ArrayBuffer>('read_file_range', { path, start, length });
   return new Uint8Array(buffer);
 };
+let texExportDir = '';
+// 第三轮反馈2：未显式设置导出目录时，默认导出到当前 TeX 源文件所在目录；显式设置优先。
+const currentTexExportDir = () => settings().tex_output_dir || (workspace.active?.kind === 'tex' && workspace.active.path ? directoryOf(workspace.active.path) : texExportDir);
+const refreshTexExportDir = async () => { try { texExportDir = await invoke<string>('tex_export_dir', { requested: settings().tex_output_dir || null }); if (workspace.active?.kind === 'tex') status(); } catch { /* 保留旧值 */ } };
+void refreshTexExportDir();
+// 启动时清理上次异常退出残留的 TeX 预览目录；本次会话的目录在退出应用时统一删除。
+void invoke<number>('cleanup_tex_previews').catch(() => {});
 auxViews = new AuxViews({
+  openAi: () => aiPanel?.toggle(true),
+  keepTexPanels: () => settings().ai_keep_tex_panels,
   readRange: readPdfRange,
   fileLength: path => invoke<number>('pdf_file_length', { path }),
   readArrayBuffer: async path => dataUrlToArrayBuffer(await invoke<string>('read_binary', { path })),
+  readMedia: async path => new Uint8Array(await invoke<ArrayBuffer>('read_media', { path })),
+  compileTex: (path, options) => invoke('compile_tex', { path, outputDir: options.outputDir || null, engine: options.engine, shellEscape: options.shellEscape }),
+  compileTexPreview: (path, options) => invoke('compile_tex_preview', { path, engine: options.engine, shellEscape: options.shellEscape }),
+  texExportDir: () => currentTexExportDir(),
+  listTexArtifacts: artifactDir => invoke('list_tex_artifacts', { artifactDir }),
+  exportTexArtifacts: (artifactDir, outputDir, names) => invoke('export_tex_artifacts', { artifactDir, outputDir, names }),
+  discardTexArtifacts: artifactDir => invoke('discard_tex_artifacts', { artifactDir }),
+  texDocumentInfo: path => invoke('tex_document_info', { path }),
+  texPreviewInfo: path => invoke('tex_preview_info', { path }),
+  synctexForward: (texPath, pdfPath, line, column) => invoke('synctex_forward', { texPath, pdfPath, line, column }),
+  synctexEdit: (pdfPath, page, x, y) => invoke('synctex_edit', { pdfPath, page, x, y }),
+  texWordCount: path => invoke('tex_word_count', { path }),
+  texSplitDefault: () => settings().split_tex,
+  htmlSplitDefault: () => settings().split_html,
+  readTextFile: async path => (await invoke<{ text: string }>('read_text_file', { path })).text,
+  cleanupTexPreviews: () => invoke<number>('cleanup_tex_previews'),
+  openPath: async path => { await openPath(path); },
+  loadViewState: path => (settings().aux_views[pathKey(path)] ?? null),
+  saveViewState: (path, state) => { void saveSettings({ aux_views: { ...settings().aux_views, [pathKey(path)]: state } }).catch(() => {}); },
+  detectTex: () => invoke('detect_tex'),
+  texConfig: () => ({ outputDir: settings().tex_output_dir, engine: settings().tex_engine, shellEscape: settings().tex_shell_escape }),
+  setTexConfig: async patch => {
+    const update: Record<string, unknown> = {};
+    if (patch.outputDir !== undefined) update.tex_output_dir = patch.outputDir;
+    if (patch.engine !== undefined) update.tex_engine = patch.engine;
+    if (patch.shellEscape !== undefined) update.tex_shell_escape = patch.shellEscape;
+    if (Object.keys(update).length) { await saveSettings(update); status(); }
+  },
+  pickTexOutputDir: () => invoke<string | null>('pick_tex_output_directory'),
+  cleanTexArtifacts: (path, outputDir) => invoke<string[]>('clean_tex_artifacts', { path, outputDir }),
+  saveNow: async id => {
+    const doc = workspace.documents.get(id);
+    if (!doc || !doc.dirty) return;
+    await saveDocument(doc, false);
+  },
+  // XLSX 查看器“另存副本”：只写用户新选定的 .xlsx 路径，绝不覆盖原文件；
+  // 取消返回 null（查看器不改动编辑状态），失败向上抛出（同样保留内存编辑）。
+  saveXlsxCopy: async (originalPath, bytes, suggestedName) => {
+    if (!isTauri()) throw new Error('另存副本需要在桌面应用中使用。');
+    const path = await invoke<string | null>('pick_export', { format: 'xlsx', suggested: suggestedName });
+    if (!path) return null;
+    if (samePath(path, originalPath)) throw new Error('不能覆盖原 XLSX 文件，请为副本选择其他文件名。');
+    if (!/\.xlsx$/i.test(path)) throw new Error('另存副本只支持 .xlsx 文件。');
+    const base64 = bytesToBase64(bytes);
+    await invoke<number>('save_xlsx_copy', { path, base64, original: originalPath });
+    $('status-text').textContent = `已另存轻量 XLSX 副本（原文件未修改） · ${path}`;
+    return path;
+  },
   onCodeChange: (id, text) => {
     const doc = workspace.documents.get(id);
     if (!doc || doc.kind === 'markdown') return;
     doc.setPlainSource(text);
+    if (doc.kind === 'tex') window.dispatchEvent(new CustomEvent('mdre:tex-edited', { detail: id }));
     status();
   },
   labels: pdfLabels,
@@ -143,11 +275,13 @@ auxViews = new AuxViews({
 });
 // v0.3.0：Ctrl+滚轮调节界面缩放；落在 A4 渲染区时让给 A4 缩放。
 setupUiScaleWheel({
-  exclude: event => paper.enabled && event.target instanceof Element && !!event.target.closest('#render'),
   onChange: percent => { $('status-text').textContent = `界面缩放 ${percent}%`; },
 });
 // v0.3.0：可拖入/直接打开的扩展名（Markdown、纯文本、常见代码、PDF、Word）。
-const supportedFileExtensions = new Set([...supportedCodeExtensions(), 'md', 'markdown', 'txt', 'pdf', 'docx', 'doc']);
+// v0.3.1：增加图片、表格、HTML、音视频、Notebook 与 TeX。
+const supportedFileExtensions = new Set([...supportedCodeExtensions(), 'md', 'markdown', 'txt', 'pdf', 'docx', 'doc',
+  'png', 'jpg', 'jpeg', 'jpe', 'webp', 'gif', 'bmp', 'svg', 'ico', 'xlsx', 'xlsm', 'csv', 'tsv', 'tab', 'html', 'htm', 'xhtml', 'log',
+  'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'mp4', 'webm', 'm4v', 'mov', 'ipynb', 'tex', 'latex', 'ppt', 'pptx']);
 const isSupportedDocumentPath = (path: string) => supportedFileExtensions.has(path.split('.').pop()?.toLowerCase() ?? '');
 // 侧栏三视图（文件列表 / 图片管理 / 大纲导航）：用原位交叉淡入淡出包住既有切换逻辑，
 // 不改各视图自己的 hidden 实现，桌面版与插件版共用同一段拦截代码。
@@ -158,7 +292,11 @@ document.addEventListener('click', event => {
   if (!button || sidebarSwitching) return;
   event.preventDefault();
   event.stopPropagation();
-  crossfade([document.getElementById('outline-panel')], () => {
+  // 只淡出旧的页签内容，不克隆整个侧栏：标题行、三枚按钮与“已打开的文档”保持静止，
+  // 下方列表不再随上方内容一起重影或跳动。
+  const viewIds = ['files-view', 'outline-view', 'images-view'];
+  const oldView = viewIds.map(id => document.getElementById(id)).find(view => view && !(view as HTMLElement).hidden) ?? null;
+  crossfade(oldView ? [oldView] : [], () => {
     sidebarSwitching = true;
     try {
       // 用合成事件而不是 button.click()：若外层本来就是程序化 click()，
@@ -166,6 +304,8 @@ document.addEventListener('click', event => {
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window }));
     } finally { sidebarSwitching = false; }
   });
+  const nextView = viewIds.map(id => document.getElementById(id)).find(view => view && !(view as HTMLElement).hidden) ?? null;
+  revealSurface(nextView);
 }, true);
 const recoveryRead = await readRecovery();
 // 同一文件可能留下多条恢复快照（多次打开/关闭/异常退出）。按规范化路径只恢复最新一条，
@@ -197,12 +337,37 @@ let scrollSync: ScrollSync | undefined, outlineActive: string | null = null;
 const recovery = new RecoveryManager(workspace, () => status());
 const saveQueue = new SaveQueue(() => status());
 const error = (reason: unknown) => {
-  const message = reason instanceof Error ? reason.message : String(reason); $('error').textContent = message;
+  const message = reason instanceof Error ? reason.message : String(reason);
+  // 所有用户可见错误同时写入应用日志，后续可直接从 app.log 追溯，不再只留在底栏。
+  appLog('error', 'ui error', message.slice(0, 2000));
+  const notice = conciseNotice(reason, settings().language);
+  const slot = $('error'); slot.textContent = notice.text; slot.title = notice.full;
   if ($<HTMLDialogElement>('dialog').open) $('dialog-error').textContent = message;
   for (const kind of ['link', 'code', 'table']) if ($<HTMLDialogElement>(`${kind}-dialog`).open) $(`${kind}-error`).textContent = message;
 };
+window.addEventListener('error', event => appLog('error', 'window error', event.message));
+window.addEventListener('unhandledrejection', event => appLog('error', 'unhandled rejection', String(event.reason)));
+// v0.3.3：输入法候选框偏移无法由页面直接控制，但记录组合输入上下文并尽量保持输入点可见，
+// 便于在下一次复现时定位是 WebView2、系统输入法还是滚动容器造成。
+let imeComposing = false;
+window.addEventListener('compositionstart', event => {
+  imeComposing = true;
+  const target = event.target as HTMLElement | null;
+  const editable = target?.closest<HTMLElement>('.ProseMirror, .cm-content, textarea, input, [contenteditable="true"]');
+  const selection = window.getSelection();
+  const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+  const rect = range?.getBoundingClientRect();
+  appLog('info', 'ime composition start', JSON.stringify({ target: editable?.className ?? target?.tagName ?? '', x: rect ? Math.round(rect.left) : null, y: rect ? Math.round(rect.top) : null, scrollY: Math.round(window.scrollY) }));
+  if (editable) requestAnimationFrame(() => { try { editable.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch { /* 某些浏览器不支持选项 */ } });
+}, true);
+window.addEventListener('compositionend', event => {
+  imeComposing = false;
+  const target = event.target as HTMLElement | null;
+  appLog('info', 'ime composition end', target?.closest<HTMLElement>('.ProseMirror, .cm-content, textarea, input, [contenteditable="true"]')?.className ?? '');
+}, true);
+void imeComposing;
 function action(operation: () => void | Promise<void>) {
-  $('error').textContent = '';
+  const slot = $('error'); slot.textContent = ''; slot.removeAttribute('title');
   try { const result = operation(); if (result instanceof Promise) result.catch(error); } catch (reason) { error(reason); }
 }
 function selection(): Selection {
@@ -210,59 +375,49 @@ function selection(): Selection {
   const cm = source.state.selection.main, pm = render.state.selection;
   return { source: { from: doc.viewToSource(cm.from), to: doc.viewToSource(cm.to) }, render: previewTicket && workspace.accept(previewTicket) ? { from: pm.from, to: pm.to } : doc.selection.render, active: doc.selection.active };
 }
-// 大文档（≥ 1 MB）状态栏改用廉价统计：避免每次按键都遍历整篇渲染文档并做分词。
-// v0.2.7 性能：字符/词数按文档版本缓存；新版本先用上次结果占位，再在防抖后精确重算。
-// 138KB 级文档每键全篇分词实测约 8~10ms，是输入延迟的主要来源之一。
-const textCountsCache = new WeakMap<DocumentSession, { revision: number; source: string; chars: number; words: number }>();
-let countsTimer: ReturnType<typeof setTimeout> | undefined;
-function computeTextCounts(doc: DocumentSession): { chars: number; words: number } {
-  // v0.3.0：纯文本/代码文档直接从源码统计，不依赖 Markdown 模型。
-  if (doc.kind !== 'markdown') {
-    const text = doc.source;
-    return { chars: [...text.replace(/\s/g, '')].length, words: (text.match(/[\p{L}\p{N}]+/gu) ?? []).length };
-  }
-  if (sourceBytes(doc.source) >= previewLimit) {
-    const text = doc.source;
-    return { chars: [...text.replace(/\s/g, '')].length, words: (text.match(/[\p{L}\p{N}]+/gu) ?? []).length };
-  }
-  const plain = doc.model.doc.textBetween(0, doc.model.doc.content.size, '\n', node => node.type.name === 'opaque' ? String(node.attrs.content || node.attrs.raw || '') : node.type.name === 'image' ? String(node.attrs.alt || '') : node.type.name === 'raw_inline' ? '' : '\n');
-  return { chars: [...plain.replace(/\s/g, '')].length, words: Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(plain)).filter(part => part.isWordLike).length };
-}
-function textCounts(doc: DocumentSession): { chars: number; words: number } {
+// v0.3.4：状态栏只显示当前完整文档实际拥有的“字 / 符”。缓存键包含完整源码，
+// 源码一变立刻全量重算，绝不沿用旧值占位或累加历史增删量。
+const textCountsCache = new WeakMap<DocumentSession, { source: string; counts: TextCounts }>();
+function textCounts(doc: DocumentSession): TextCounts {
   const cached = textCountsCache.get(doc);
-  if (cached && cached.revision === doc.revision && cached.source === doc.source) return cached;
-  if (!cached) {
-    const counts = computeTextCounts(doc);
-    textCountsCache.set(doc, { revision: doc.revision, source: doc.source, ...counts });
-    return counts;
-  }
-  if (countsTimer) clearTimeout(countsTimer);
-  const ticket = doc.ticket('counts');
-  countsTimer = setTimeout(() => {
-    countsTimer = undefined;
-    if (!workspace.accept(ticket)) return;
-    const counts = computeTextCounts(doc);
-    textCountsCache.set(doc, { revision: doc.revision, source: doc.source, ...counts });
-    if (workspace.active === doc) $('status-counts').textContent = `${counts.chars} 字符 · ${counts.words} 词`;
-  }, 180);
-  return { chars: cached.chars, words: cached.words };
+  if (cached && cached.source === doc.source) return cached.counts;
+  const counts = doc.kind === 'markdown' ? countMarkdown(doc.source) : countText(doc.source);
+  textCountsCache.set(doc, { source: doc.source, counts });
+  return counts;
 }
 function status() {
   const doc = workspace.active;
   const available = !!doc && !doc.welcome;
   document.querySelectorAll<HTMLButtonElement>('button[data-command], #format-toolbar button, .view-tools button, #mode, #save, #save-as, #close-tab, #html, #pdf-open, #backup, #word-export, #status-word-export, #share-copy, #status-share-copy').forEach(button => { button.disabled = !available; });
   document.querySelectorAll<HTMLButtonElement>('#outline-toggle, [data-command="outline-toggle"], [data-command^="view-"], [data-command="toolbar-toggle"]').forEach(button => button.disabled = false);
+  // AI 入口不依赖当前文档，没有文档时也允许打开面板查看状态与历史。
+  document.querySelectorAll<HTMLButtonElement>('#ai-toggle, #ai-status, #ai-panel-close').forEach(button => button.disabled = false);
   $<HTMLButtonElement>('close-tab').disabled = !doc;
   // v0.3.0：非 Markdown 文档隐藏 Markdown 专用入口、禁用格式工具与导出；状态栏只保留文件与保存状态。
   const markdown = (doc?.kind ?? 'markdown') === 'markdown';
+  document.documentElement.dataset.docKind = doc?.kind ?? 'none';
+  const imagesTab = document.getElementById('sidebar-images') as HTMLButtonElement | null;
+  if (imagesTab) {
+    imagesTab.hidden = doc?.kind === 'tex';
+    if (doc?.kind === 'tex') { const imagesView = document.getElementById('images-view'); if (imagesView && !imagesView.hidden) document.getElementById('sidebar-outline')?.click(); }
+  }
+  const texOutput = document.getElementById('tex-output-status');
+  const texOutputPath = document.getElementById('tex-output-path');
+  const isTex = !!doc && doc.kind === 'tex';
+  if (texOutput) {
+    texOutput.hidden = !isTex || !available;
+    if (isTex) { const value = currentTexExportDir() || '正在解析…'; texOutputPath!.textContent = value; texOutput.title = `导出目录：${value}`; }
+  }
+  const readingWidth = document.getElementById('reading-width');
+  if (readingWidth) readingWidth.hidden = !markdown || paper.enabled || !available;
   for (const id of ['paper-toggle', 'source-toggle', 'find-open', 'raw']) { const element = document.getElementById(id); if (element) element.hidden = !markdown; }
   $('mode-picker').hidden = !markdown;
-  if (!available) { syncTabs(); document.title = 'MDRE'; $('window-title').textContent = 'MDRE'; $('status-text').textContent = '欢迎使用 MDRE'; for (const id of ['status-counts', 'status-encoding', 'status-position', 'status-path', 'recovery-status']) $(id).textContent = ''; $('render-timing').hidden = true; return; }
+  if (!available) { syncTabs(); document.title = 'MarkFlow AW'; $('window-title').textContent = 'MarkFlow AW'; $('status-text').textContent = '欢迎使用 MarkFlow AW'; for (const id of ['status-counts', 'status-encoding', 'status-position', 'status-path', 'recovery-status']) $(id).textContent = ''; $('render-timing').hidden = true; return; }
   if (!markdown) { statusAux(doc!); return; }
-  const { chars, words } = textCounts(doc);
+  const { zi, fu } = textCounts(doc);
   const cursor = source.state.selection.main.head, line = source.state.doc.lineAt(cursor);
   const saveText = doc.saveStatus === 'conflict' ? `保存冲突：${doc.saveError}` : doc.saveStatus === 'failed' ? `保存失败：${doc.saveError}` : doc.saveStatus === 'saving' ? '正在保存…' : doc.dirty ? '已修改 · 尚未保存' : doc.path ? '已保存' : '尚未保存为文件';
-  $('status-counts').textContent = `${chars} 字符 · ${words} 词`;
+  $('status-counts').textContent = `${zi} 字 · ${fu} 符`;
   $('status-encoding').textContent = doc.encoding.toUpperCase();
   $('status-encoding').title = `文件编码：${doc.encoding.toUpperCase()}${doc.bom ? '（BOM）' : ''}`;
   $('status-position').textContent = doc.readOnly ? '' : `行 ${line.number}，列 ${cursor - line.from + 1}`;
@@ -286,17 +441,18 @@ function status() {
   markOutline();
   document.querySelectorAll<HTMLButtonElement>('[data-editable], #format-toolbar button, #format-toolbar input, #format-toolbar select').forEach(button => button.disabled = doc.readOnly);
   const marker = doc.saveState === 'conflict' || doc.saveState === 'failed' ? '⚠ ' : doc.saveState === 'pending' ? '● ' : '';
-  document.title = `${marker}${doc.title} — MDRE`;
-  $('window-title').textContent = `${doc.title} — MDRE`;
+  document.title = `${marker}${doc.title} — MarkFlow AW`;
+  $('window-title').textContent = `${doc.title} — MarkFlow AW`;
   syncTabs();
   updateOutline();
+  scheduleMcpState();
 }
 // v0.3.0：非 Markdown 文档的状态栏：保留文件名、保存状态与字符统计；代码/纯文本额外显示行列。
 function statusAux(doc: DocumentSession) {
-  const editable = doc.kind === 'code' || doc.kind === 'text';
-  const { chars, words } = textCounts(doc);
+  const editable = doc.kind === 'code' || doc.kind === 'text' || doc.kind === 'csv' || doc.kind === 'html' || doc.kind === 'tex';
+  const { zi, fu } = textCounts(doc);
   const saveText = doc.saveStatus === 'conflict' ? `保存冲突：${doc.saveError}` : doc.saveStatus === 'failed' ? `保存失败：${doc.saveError}` : doc.saveStatus === 'saving' ? '正在保存…' : doc.dirty ? '已修改 · 尚未保存' : doc.path ? '已保存' : '尚未保存为文件';
-  $('status-counts').textContent = editable ? `${chars} 字符 · ${words} 词` : '';
+  $('status-counts').textContent = editable ? `${zi} 字 · ${fu} 符` : '';
   $('status-encoding').textContent = editable ? doc.encoding.toUpperCase() : '';
   $('status-encoding').title = editable ? `文件编码：${doc.encoding.toUpperCase()}${doc.bom ? '（BOM）' : ''}` : '';
   const position = editable ? auxViews?.codePosition() : null;
@@ -314,62 +470,17 @@ function statusAux(doc: DocumentSession) {
   document.querySelectorAll<HTMLButtonElement>('#format-toolbar button, #format-toolbar input, #format-toolbar select, [data-editable], #html, #pdf-open, #word-export, #status-word-export, #share-copy, #status-share-copy, #backup').forEach(button => { button.disabled = true; });
   for (const id of ['save', 'save-as']) { const element = document.getElementById(id) as HTMLButtonElement | null; if (element) element.disabled = !editable; }
   const marker = doc.saveState === 'conflict' || doc.saveState === 'failed' ? '⚠ ' : doc.saveState === 'pending' ? '● ' : '';
-  document.title = `${marker}${doc.title} — MDRE`;
-  $('window-title').textContent = `${doc.title} — MDRE`;
+  document.title = `${marker}${doc.title} — MarkFlow AW`;
+  $('window-title').textContent = `${doc.title} — MarkFlow AW`;
   syncTabs();
+  scheduleMcpState();
 }
 const tabState = (session: DocumentSession) => session.saveState === 'conflict' || session.saveState === 'failed' ? '⚠' : session.saveState === 'pending' ? '●' : session.recovered ? '↶' : '';
-// 保留标签节点，避免编辑器失焦/保存状态刷新在按下与点击之间替换关闭按钮。
+// v0.3.4：顶部文档标签栏已移除。切换和关闭只在侧栏“已打开的文档”中完成，
+// 渲染区向上延伸；这里只同步侧栏列表和工作区记忆。
 function syncTabs() {
   void rememberWorkspace().catch(reason => error(reason));
   filesPanel.sync([...workspace.documents.values()], workspace.activeId);
-  const tabs = $('tabs');
-  const existing = new Map(Array.from(tabs.querySelectorAll<HTMLButtonElement>('[data-tab]'), child => [child.dataset.tab!, child]));
-  for (const [id, button] of existing) if (!workspace.documents.has(id)) { departSurface(button); button.remove(); }
-  let index = 0;
-  for (const [id, session] of workspace.documents) {
-    const button = existing.get(id) ?? tabElement(id, session);
-    updateTab(button, id, session);
-    const at = tabs.children.item(index++);
-    if (at !== button) tabs.insertBefore(button, at);
-  }
-  tabs.append($('new-welcome'));
-}
-function updateTab(button: HTMLButtonElement, id: string, session: DocumentSession) {
-  button.querySelector('.tab-label')!.textContent = session.welcome?t('欢迎页'):session.title;
-  button.querySelector('.tab-close')?.setAttribute('aria-label', t('关闭') + ' ' + session.title);
-  button.querySelector('.tab-state')!.textContent = tabState(session);
-  button.classList.toggle('active', id === workspace.activeId); button.setAttribute('aria-current', String(id === workspace.activeId));
-  // 多文件时标签栏会横向溢出：活动标签必须滚入可视区，否则切到后面的文件会像“被遮挡”。
-  if (id === workspace.activeId) requestAnimationFrame(() => button.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-  const state = session.saveState;
-  button.title = `${session.path ?? '未绑定正式文件'}${session.recovered ? ' · 恢复会话' : ''}${state === 'pending' ? ' · 有未保存修改' : state === 'conflict' ? ' · 保存冲突' : state === 'failed' ? ` · 保存失败：${session.saveError}` : ''}`;
-}
-// A-10/D-16：标签可点选、关闭与拖动重排；每个标签的状态只反映自己的文档。
-function tabElement(id: string, session: DocumentSession) {
-  const button = document.createElement('button');
-  button.innerHTML = icon('markdown'); button.dataset.tab = id; button.draggable = true;
-  const label = document.createElement('span'); label.className = 'tab-label'; label.textContent = session.title; button.append(label);
-  // 关闭按钮紧跟文件名：标签被压缩时先省略文件名，序号与关闭入口保持可用。
-  const close = document.createElement('span'); close.className = 'tab-close'; close.textContent = '×'; close.title = '关闭标签 (Ctrl+W)'; close.setAttribute('role', 'button'); close.setAttribute('aria-label', t('关闭') + ' ' + session.title); close.tabIndex = 0; close.draggable = false;
-  close.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); action(() => closeTab(id)); } };
-  close.ondragstart = event => { event.preventDefault(); event.stopPropagation(); };
-  close.onmousedown = event => { if (event.button === 0) { event.preventDefault(); event.stopPropagation(); } };
-  close.onclick = event => { event.stopPropagation(); action(() => closeTab(id)); };
-  button.append(close);
-  const dot = document.createElement('span'); dot.className = 'tab-state'; dot.textContent = tabState(session); button.append(dot);
-  updateTab(button, id, session);
-  button.onclick = () => action(() => switchTo(id));
-  button.oncontextmenu = event => { event.preventDefault(); openTabContext(id, event.clientX, event.clientY); };
-  button.ondragstart = event => { draggingTab = id; event.dataTransfer?.setData('text/plain', id); };
-  button.ondragover = event => { if (draggingTab && draggingTab !== id) event.preventDefault(); };
-  button.ondrop = event => {
-    event.preventDefault();
-    if (!draggingTab || draggingTab === id) return;
-    workspace.reorder(draggingTab, id); draggingTab = null; status();
-  };
-  button.ondragend = () => { draggingTab = null; };
-  return button;
 }
 const source = new CMView({
   parent: $('source'),
@@ -488,7 +599,7 @@ function metadataTitle(doc = workspace.active): string | null {
   return title || null;
 }
 function documentTitle(doc = workspace.active): string {
-  if (!doc) return 'MDRE';
+  if (!doc) return 'MarkFlow AW';
   return metadataTitle(doc) ?? doc.title.replace(/\.(md|markdown|txt)$/i, '');
 }
 // S-44：跳转到行，把源码栏光标定位到该行并滚动到可见位置。
@@ -598,6 +709,8 @@ const render = new EditorView($('render'), {
     image(node, _view, getPos) {
       const dom = document.createElement('img');
       dom.alt = node.attrs.alt; dom.dataset.src = node.attrs.src;
+      // 长文档中大量图片：离屏图片延后加载，解码移出主线程，优先保证文字输入/滚动响应。
+      dom.loading = 'lazy'; dom.decoding = 'async';
       if (node.attrs.title) dom.title = node.attrs.title;
       applyImageSize(dom, node.attrs.width as number | null);
       applyImageSource(dom, node.attrs.src);
@@ -605,7 +718,6 @@ const render = new EditorView($('render'), {
         event.preventDefault();
         action(() => { const at = getPos(); if (typeof at === 'number' && !workspace.active.readOnly) selectImageAt(at); });
       });
-      dom.addEventListener('dblclick', event => { event.preventDefault(); event.stopPropagation(); action(() => viewImage(dom)); });
       return { dom, stopEvent: event => ['mousedown', 'click', 'dblclick'].includes(event.type) };
     },
     table_cell(node) {
@@ -716,31 +828,86 @@ function showDocument() {
   const signature=`${doc?.id??''}|${doc?.welcome?'welcome':'document'}|${doc?.readOnly?'read':'edit'}`;
   const animate=signature!==documentSignature&&!restoringWorkspace;
   documentSignature=signature;
-  crossfade(animate?[$('app')]:[],()=>showDocumentContent());
+  // 换文档/换模式只过渡会变化的工作区与工具条；原生标题栏、侧栏、AI 面板与状态栏保持稳定。
+  crossfade(animate?[$('panes'),$('edit-bar')]:[],()=>showDocumentContent());
+}
+function setDocumentToolbarMode(auxiliary: boolean) {
+  const format = document.getElementById('format-toolbar');
+  if (format) format.hidden = auxiliary;
+  const docToolbar = document.getElementById('doc-toolbar');
+  if (docToolbar) { if (!auxiliary) docToolbar.hidden = true; }
+  const viewTools = document.querySelector<HTMLElement>('.view-tools');
+  if (!viewTools) return;
+  viewTools.hidden = false;
+  const shared = new Set(['outline-toggle', 'focus-toggle', 'ai-toggle']);
+  for (const button of viewTools.querySelectorAll<HTMLButtonElement>('button')) button.hidden = auxiliary && !shared.has(button.id);
+}
+// v0.3.4 第三轮：TeX 也使用紧凑标题行；源码工具与 PDF 查看控件在同一行，由竖线分组。
+// 隐藏独立编辑工具条，把原有动作按钮与 AI/侧栏图标并入当前辅助页面标题行；新布局不显示“专注”图标（F11/查看菜单仍可用）。
+function compactPaneForKind(kind: DocumentSession['kind']): HTMLElement | null {
+  if (kind === 'code' || kind === 'text') return document.querySelector<HTMLElement>('#code-pane > .pane-title');
+  if (kind === 'pdf' || kind === 'docx' || kind === 'ppt') return document.querySelector<HTMLElement>('#render-pane > .pane-title');
+  return document.querySelector<HTMLElement>('#aux-pane > .pane-title');
+}
+function setCompactToolbarLayout(paneTitle: HTMLElement | null) {
+  const editBar = $('edit-bar');
+  const format = $('format-toolbar'), docToolbar = $('doc-toolbar'), viewTools = document.querySelector<HTMLElement>('.view-tools');
+  const focus = document.getElementById('focus-toggle') as HTMLButtonElement | null;
+  document.querySelectorAll<HTMLElement>('.pane-title.compact-title-row').forEach(title => title.classList.remove('compact-title-row'));
+  document.querySelectorAll<HTMLElement>('.pane.compact-pane').forEach(pane => pane.classList.remove('compact-pane'));
+  editBar.hidden = !!paneTitle;
+  if (paneTitle) {
+    paneTitle.classList.add('compact-title-row');
+    paneTitle.parentElement?.classList.add('compact-pane');
+    if (docToolbar) paneTitle.append(docToolbar);
+    if (viewTools) paneTitle.append(viewTools);
+    if (focus) focus.hidden = true;
+  } else if (editBar) {
+    if (focus) focus.hidden = false;
+    if (format) editBar.append(format);
+    if (docToolbar) editBar.append(docToolbar);
+    if (viewTools) editBar.append(viewTools);
+  }
 }
 function showDocumentContent() {
   const doc = workspace.active;
   $('welcome').hidden = !!doc && !doc.welcome; $('panes').hidden = false;
   $('panes').classList.toggle('welcome-state', !doc || doc.welcome);
   if (!doc || doc.welcome) { $('outline-list').replaceChildren(); $('outline-count').textContent = ''; $('outline-empty').hidden = false; }
-  if (!doc || doc.welcome) { previewTicket = null; if (parseTimer) clearTimeout(parseTimer); pendingMode = false; hideHandle(); $('cell-menu').hidden = true; $('search-bar').hidden = true; $('format-toolbar').hidden = false; $('image-handle').hidden = true; render.setProps({ editable: () => false }); mirror = true; source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: '' }, effects: mode.reconfigure([CMState.readOnly.of(true), CMView.editable.of(false)]) }); mirror = false; auxViews?.hide(); status(); return; }
+  if (!doc || doc.welcome) { previewTicket = null; if (parseTimer) clearTimeout(parseTimer); pendingMode = false; hideHandle(); $('cell-menu').hidden = true; $('search-bar').hidden = true; $('format-toolbar').hidden = false; $('image-handle').hidden = true; render.setProps({ editable: () => false }); mirror = true; source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: '' }, effects: mode.reconfigure([CMState.readOnly.of(true), CMView.editable.of(false)]) }); mirror = false; setCompactToolbarLayout(null); auxViews?.hide(); status(); return; }
   // v0.3.0：非 Markdown 文档交给辅助视图（代码编辑/Word 阅读/PDF 查看），不进入 Markdown 渲染管线。
   if (doc.kind !== 'markdown') {
     $('search-bar').hidden = true;
+    setDocumentToolbarMode(true);
     auxViews?.show({ id: doc.id, kind: doc.kind, title: doc.title, path: doc.path, source: doc.source });
+    setCompactToolbarLayout(compactPaneForKind(doc.kind));
     status();
     return;
   }
+  setCompactToolbarLayout(null);
   auxViews?.hide();
   hideHandle(); $('cell-menu').hidden = true;
   $('panes').classList.toggle('read-only', doc.readOnly); applySourceVisibility();
-  $('format-toolbar').hidden = false; $('replace-controls').hidden = doc.readOnly;
+  setDocumentToolbarMode(false);
+  $('replace-controls').hidden = doc.readOnly;
   $('render-title').textContent = '渲染页面';
   mirrorSource(); if (doc.modelStale) schedulePreview(); else applyPreview(doc.ticket('parse')); restoreSelections(); restoreView(doc, render, source); status(); scrollSync?.reset();
   restoreAfterLayout(doc);
   // 从隐藏源码栏恢复后，等 CodeMirror 完成实际行高测量，再按渲染锚点同步。
   source.requestMeasure({ read: () => doc.ticket('layout'), write: ticket => { if (workspace.accept(ticket)) scrollSync?.reset(); } });
   notifyDocument(doc, 'show');
+}
+// AI 回合内文件变化：只原位更新当前编辑器/预览，不重建标签与整页，避免视觉上“关闭再打开”。
+function refreshActiveInPlace() {
+  const doc = workspace.active;
+  if (!doc) return;
+  if (doc.kind === 'markdown') {
+    mirrorSource();
+    applyPreview(doc.ticket('parse'));
+  } else {
+    auxViews?.show({ id: doc.id, kind: doc.kind, title: doc.title, path: doc.path, source: doc.source });
+  }
+  status();
 }
 for(const event of ['wheel','pointerdown','keydown'])document.addEventListener(event,()=>{readingInteraction++;},true);
 function restoreAfterLayout(doc:DocumentSession){
@@ -783,8 +950,17 @@ function syncHint(active: boolean) {
   element.hidden = !active;
   element.textContent = active ? '同步中…' : '';
 }
-function switchTo(id: string) { flushInline(); if (workspace.active && !workspace.active.welcome) captureView(workspace.active, render, source); if (workspace.switchTo(id)) showDocument(); else status(); }
-let draggingTab: string | null = null, autosaveTimer: ReturnType<typeof setInterval> | undefined, allowClose = false, closing = false;
+function switchTo(id: string) {
+  const leaving = workspace.active;
+  // XLSX 编辑只存在当前查看器内存：切换前明确确认，避免点击其它文档时静默丢失。
+  if (!closing && leaving && leaving.id !== id && leaving.kind === 'sheet' && auxViews?.hasDirtySheet(leaving.id)) {
+    const leave = window.confirm('当前 XLSX 有尚未保存的内存编辑。\n切换文档将丢弃这些编辑；如需保留，请先取消并点击“另存副本…”。\n\n仍要切换并丢弃编辑吗？');
+    if (!leave) { status(); return; }
+    auxViews.discardSheetEdits(leaving.id);
+  }
+  flushInline(); if (workspace.active && !workspace.active.welcome) captureView(workspace.active, render, source); if (workspace.switchTo(id)) showDocument(); else status();
+}
+let autosaveTimer: ReturnType<typeof setInterval> | undefined, allowClose = false, closing = false;
 const pendingChoices = new Map<string, Promise<string>>();
 // 确认类弹窗用非模态 show()：标题栏关闭按钮与 Esc 始终可用，不会把窗口锁死。
 function openFloating(dialog: HTMLDialogElement) { 
@@ -839,6 +1015,10 @@ function choose<T extends string>(dialogId: string, buttons: [string, T][], onCa
 const unsavedChoice = (doc: DocumentSession) => choose<'save' | 'discard' | 'cancel'>('close-dialog',
   [['close-save', 'save'], ['close-discard', 'discard'], ['close-cancel', 'cancel']], 'cancel',
   doc.path ? `《${doc.title}》有未保存的修改。` : `《${doc.title}》尚未保存为文件。`);
+// XLSX 编辑只在当前查看器内存中；关闭/退出前不能像正常文件那样直接“保存原文件”。
+const sheetUnsavedChoice = (doc: DocumentSession) => choose<'save' | 'discard' | 'cancel'>('close-dialog',
+  [['close-save', 'save'], ['close-discard', 'discard'], ['close-cancel', 'cancel']], 'cancel',
+  `《${doc.title}》有未保存的内存编辑。选择“保存”将另存为轻量 .xlsx 副本（原文件不修改，可能不保留部分富内容）；选择“放弃修改”将丢弃本次编辑。`);
 const conflictChoice = (doc: DocumentSession) => choose<'save-as' | 'reload' | 'cancel'>('conflict-dialog',
   [['conflict-save-as', 'save-as'], ['conflict-reload', 'reload'], ['conflict-cancel', 'cancel']], 'cancel',
   `${doc.saveError}：${doc.path ?? ''}`);
@@ -854,6 +1034,7 @@ async function askEncoding(doc: DocumentSession, encoding: string) {
 // E.1/E-2：同一规范化路径重复打开时激活既有文档，不产生第二个标签。
 const pendingOpens = new Map<string, Promise<DocumentSession>>();
 async function openPath(path: string, restoring = false): Promise<DocumentSession> {
+  appLog('info', 'open document', path);
   const key=pathKey(path), pending=pendingOpens.get(key);
   if(pending){const doc=await pending;switchTo(doc.id);return doc;}
   const opening=openUniquePath(path,restoring);pendingOpens.set(key,opening);
@@ -862,10 +1043,10 @@ async function openPath(path: string, restoring = false): Promise<DocumentSessio
 async function openUniquePath(path: string, restoring = false): Promise<DocumentSession> {
   const existing = [...workspace.documents.values()].find(doc => samePath(doc.path, path));
   if (existing) { switchTo(existing.id); if (!restoring) await updateRecent(existing.path); return existing; }
-  // v0.3.0：PDF/Word 为二进制只读文档，不经过文本解码；txt/代码沿用文本打开与编码检测。
+  // v0.3.1：PDF/Word/图片/表格/音视频为二进制只读文档，不经过文本解码；csv/html/tex 与代码沿用文本打开与编码检测。
   const detected = detectFileKind(path);
-  if (detected === 'pdf' || detected === 'docx') return openViewerDocument(path, detected, restoring);
-  const kind = detected === 'code' ? 'code' : detected === 'text' ? 'text' : 'markdown';
+  if (detected === 'pdf' || detected === 'ppt' || detected === 'docx' || detected === 'sheet' || detected === 'image' || detected === 'media') return openViewerDocument(path, detected, restoring);
+  const kind = detected === 'markdown' ? 'markdown' : detected;
   const file = await readTextFile(path);
   const opened=[...workspace.documents.values()].find(doc=>samePath(doc.path,file.path));
   if(opened){switchTo(opened.id);return opened;}
@@ -876,6 +1057,7 @@ async function openUniquePath(path: string, restoring = false): Promise<Document
   const position=settings().reading_positions[pathKey(file.path)];
   if(position){doc.readingAnchor={block:'',source:position.source,offset:position.offset};doc.sourceScroll={top:position.sourceTop,left:position.sourceLeft};}
   workspace.add(doc); switchTo(doc.id);
+  if (kind === 'notebook') doc.readOnly = true;
   if (restoring) doc.readOnly = settings().default_mode === 'read';
   else await updateRecent(file.path);
   if (!restoring && file.encoding !== 'utf-8') await askEncoding(doc, file.encoding);
@@ -884,7 +1066,8 @@ async function openUniquePath(path: string, restoring = false): Promise<Document
 }
 async function openViaPicker() { const picked = await pickFile(false); if (picked) await openPath(picked); }
 // v0.3.0：PDF/Word 只读文档只记录路径，内容由 AuxViews 按需读取（PDF 走范围读取）。
-async function openViewerDocument(path: string, kind: 'pdf' | 'docx', restoring = false): Promise<DocumentSession> {
+// v0.3.1：图片/表格/音视频同样只记录路径；Notebook 走文本读取但仍为只读查看。
+async function openViewerDocument(path: string, kind: 'pdf' | 'ppt' | 'docx' | 'sheet' | 'image' | 'media', restoring = false): Promise<DocumentSession> {
   const doc = new DocumentSession(crypto.randomUUID(), '', {
     title: path.replace(/^.*[\\/]/, ''), path, encoding: 'utf-8', bom: false, savedText: '', kind,
   });
@@ -931,6 +1114,7 @@ async function saveDocument(doc: DocumentSession, as: boolean, explicitPath?: st
   if ([...workspace.documents.values()].some(other => other.id !== doc.id && samePath(other.path, target))) throw new Error('目标文件已在其他标签打开，请先关闭该标签或选择其他文件名。');
   try {
     await saveQueue.save(doc, { path: target, overwrite: as || !doc.path, choice: { onMissingResources: async missing => (await missingChoice(missing)) === 'proceed' } });
+    if (doc.kind === 'tex') auxViews?.afterSave(doc.id);
     status();
     return true;
   } catch (failure) {
@@ -967,7 +1151,10 @@ function visibleOutlineSource(): number | null {
 function updateOutline() {
   const panel = $('outline-panel');
   if (panel.hidden || !workspace.active) return;
-  const doc = workspace.active, entries = outlineEntries(doc.model);
+  const doc = workspace.active;
+  // TeX 的大纲由 AuxViews 从源码章节解析，主窗口不覆盖。
+  if (doc.kind === 'tex') return;
+  const entries = outlineEntries(doc.model);
   outlineActive = currentOutline(entries, visibleOutlineSource() ?? doc.selection.source.from);
   renderOutline($('outline-list'), entries, outlineActive, jumpToOutline);
   $('outline-count').textContent = entries.length ? String(entries.length) : '';
@@ -977,7 +1164,9 @@ function updateOutline() {
 function markOutline() {
   const panel = $('outline-panel');
   if (panel.hidden || !workspace.active) return;
-  const doc = workspace.active, active = currentOutline(outlineEntries(doc.model), visibleOutlineSource() ?? doc.selection.source.from);
+  const doc = workspace.active;
+  if (doc.kind === 'tex') return;
+  const active = currentOutline(outlineEntries(doc.model), visibleOutlineSource() ?? doc.selection.source.from);
   if (active === outlineActive) return;
   outlineActive = active;
   for (const button of $('outline-list').querySelectorAll<HTMLElement>('[data-outline]')) {
@@ -1051,6 +1240,7 @@ async function openDocumentLink(target: { path: string; fragment: string | null 
   await invoke('open_path', { path });
 }
 function toggleOutline(force?: boolean) {
+  scheduleMcpState();
   const panel = $('outline-panel');
   const mutate=()=>{
     panel.hidden = force ?? !panel.hidden;
@@ -1071,6 +1261,12 @@ async function closeTab(id: string) {
   flushInline(doc);
   if (workspace.activeId !== id) switchTo(id);
   if (doc.kind === 'markdown') captureView(doc, render, source);
+  if (doc.kind === 'sheet' && auxViews?.hasDirtySheet(id)) {
+    const choice = await sheetUnsavedChoice(doc);
+    if (choice === 'cancel') return;
+    if (choice === 'save') { if (!(await auxViews.saveSheetCopy(id))) return; }
+    else auxViews.discardSheetEdits(id);
+  }
   if (doc.kind === 'markdown' && (doc.dirty || (!doc.path && !!doc.source))) {
     const choice = await unsavedChoice(doc);
     if (choice === 'cancel') return;
@@ -1099,25 +1295,61 @@ async function shutdown() {
 }
 async function finishClose() {
   await shutdown();
+  await auxViews?.discardAllArtifacts();
+  await persistWindowState();
   allowClose = true;
   const appWindow = getCurrentWindow();
   try { await appWindow.close(); }
   catch (reason) { error(reason); await appWindow.destroy().catch(closeError => error(closeError)); }
 }
+// MarkFlow AW：记住主窗口尺寸、位置与最大化状态。
+async function restoreWindowState() {
+  if (!isTauri()) return;
+  try {
+    const state = await invoke<{ width?: number; height?: number; x?: number; y?: number; maximized?: boolean }>('load_window_state');
+    if (!state) return;
+    const window = getCurrentWindow();
+    if (Number(state.width) > 0 && Number(state.height) > 0) await window.setSize(new LogicalSize(Number(state.width), Number(state.height)));
+    if (Number(state.x) || Number(state.y)) await window.setPosition(new LogicalPosition(Number(state.x), Number(state.y)));
+    if (state.maximized) await window.maximize();
+  } catch { /* 首次运行或权限不足时保持默认尺寸 */ }
+}
+async function persistWindowState() {
+  if (!isTauri()) return;
+  try {
+    const window = getCurrentWindow();
+    const scale = await window.scaleFactor();
+    const size = await window.innerSize();
+    const position = await window.outerPosition();
+    await invoke('save_window_state', { state: {
+      width: Math.round(size.width / scale), height: Math.round(size.height / scale),
+      x: Math.round(position.x / scale), y: Math.round(position.y / scale),
+      maximized: await window.isMaximized(),
+    } });
+  } catch { /* 关闭时保存失败不阻塞退出 */ }
+}
 async function closeWindow() {
   if (closing) return;
   if ([...workspace.documents.values()].some(doc => doc.composition)) throw new Error('请先提交组合输入，再关闭窗口。');
   flushInline();
+  auxViews?.captureCurrent();
   const activeBeforeClose = workspace.activeId;
   closing = true;
   try {
     for (const doc of [...workspace.documents.values()]) {
+      if (doc.kind === 'sheet' && auxViews?.hasDirtySheet(doc.id)) {
+        if (workspace.activeId !== doc.id) switchTo(doc.id);
+        const choice = await sheetUnsavedChoice(doc);
+        if (choice === 'cancel') { error('已取消关闭，窗口保持打开。'); return; }
+        if (choice === 'save') { if (!(await auxViews.saveSheetCopy(doc.id))) { error('已取消关闭，窗口保持打开。'); return; } }
+        else auxViews.discardSheetEdits(doc.id);
+      }
       if (!doc.dirty && (doc.path || !doc.source)) continue;
       if (workspace.activeId !== doc.id) switchTo(doc.id);
       const choice = await unsavedChoice(doc);
-      if (choice === 'cancel') { $('error').textContent = '已取消关闭，窗口保持打开。'; return; }
+      if (choice === 'cancel') { error(t('已取消关闭，窗口保持打开。')); return; }
       if (choice === 'save') {
-        if (!(await saveDocument(doc, !doc.path))) { $('error').textContent = '保存未完成（可能取消了另存为），窗口保持打开。'; return; }
+        if (!(await saveDocument(doc, !doc.path))) { error(t('保存未完成（可能取消了另存为），窗口保持打开。')); return; }
       } else { doc.discarded = true; if (isTauri()) await discardRecovery(doc.id).catch(() => {}); }
     }
     if (workspace.documents.has(activeBeforeClose)) switchTo(activeBeforeClose);
@@ -1340,10 +1572,10 @@ function applyImageSize(dom: HTMLImageElement, width: number | null) {
 }
 function applyImageSource(dom: HTMLImageElement, src: string) {
   if (!src) return;
-  if (/^(?:data:|https?:)/i.test(src)) { dom.src = src; attachImageHover(dom); return; }
+  if (/^(?:data:|https?:)/i.test(src)) { dom.src = src; return; }
   const ticket = workspace.active.ticket('resource');
   resolveImage(workspace.active, src).then(url => {
-    if (url && workspace.accept(ticket) && dom.isConnected) { dom.src = url; attachImageHover(dom); }
+    if (url && workspace.accept(ticket) && dom.isConnected) { dom.src = url; }
     else if (!url) dom.alt = dom.alt || `未解析：${src}`;
   }).catch(reason => { if (workspace.accept(ticket)) error(reason); });
 }
@@ -1720,6 +1952,9 @@ async function exportPdf(explicitPath?: string, doc = workspace.active, layout?:
 }
 const handlers: Record<string, () => void | Promise<void>> = {
   'source-toggle': () => toggleSourceVisibility(),
+  // AI 助手与主窗口的交互桥。工具栏按钮存在时菜单会直接点击它；这里兜底快捷键与命令分发。
+  'ai-toggle': () => { aiPanel?.toggle(); },
+  // 文件列表顶部的图标入口保持原有行为：有工作区就在目录树中新建文件，否则新建空白 Markdown。
   'sidebar-new': async () => { if (filesPanel.root) { const path = await invoke<string>('create_document', { path: filesPanel.root }); await openPath(path); await filesPanel.openFolder(filesPanel.root); } else newBlankTab(); },
   'sidebar-open': () => openViaPicker(),
   undo: () => travel(false), redo: () => travel(true), refresh: () => { if (workspace.active.composition) { queuedRefresh = true; status(); } else crossfade([$('panes')],()=>schedulePreview(0, true)); },
@@ -1730,11 +1965,11 @@ const handlers: Record<string, () => void | Promise<void>> = {
   'outline-toggle': () => toggleOutline(),
   'outline-collapse': () => sidebar.collapse(),
   'welcome-new': () => { newBlankTab(); },
-  'new-welcome': () => { const doc = new DocumentSession(crypto.randomUUID(), '', { title: '欢迎页' }); doc.welcome = true; doc.readOnly = true; workspace.add(doc); switchTo(doc.id); },
   'welcome-open': () => $('open').click(),
-  'find-open': () => crossfade([$('app')],()=>{ $('search-bar').hidden = false; $<HTMLInputElement>('find').focus(); updateFind(); }),
-  'replace-open': () => { if (!workspace.active.readOnly) crossfade([$('app')],()=>{ $('search-bar').hidden = false; $<HTMLInputElement>('replace').focus(); }); },
-  'find-close': () => crossfade([$('app')],()=>{ $('search-bar').hidden = true; find(render, { query: '', regex: false, caseSensitive: false, wholeWord: false }); restoreSelections(); }),
+  'welcome-folder': () => { void filesPanel.openFolder().catch(error); },
+  'find-open': () => openFind('find'),
+  'replace-open': () => { if (!workspace.active.readOnly) openFind('replace'); },
+  'find-close': () => closeFind(),
   bold: boldActive,
   underline: () => markActive(schema.marks.underline),
   'paper-toggle': () => crossfade([$('panes')],()=>paper.toggle()),
@@ -2030,6 +2265,16 @@ function insertFollowingParagraph(pos = render.state.selection.from) {
   const after = doc.model.blocks.find(item => item.type === 'paragraph' && item.pos > block.pos && item.from >= block.to);
   if (after) { render.dispatch(render.state.tr.setSelection(TextSelection.near(render.state.doc.resolve(after.pos + 1)))); render.focus(); }
 }
+function openAiEditorTask(kind: 'rewrite' | 'explain') {
+  if (!aiPanel) { error('AI 面板尚未就绪'); return; }
+  const selection = window.getSelection?.()?.toString().trim() ?? '';
+  const instruction = kind === 'rewrite'
+    ? `请把当前选中的文字改写为更清晰、正式的表达，保持含义、术语与公式不变；直接修改原文档文件。${selection ? '' : '（没有选中文字时处理光标所在段落。）'}`
+    : '请解释当前选中的内容（术语、公式或段落），输出简明解释；不要修改任何文件。';
+  aiPanel.open();
+  aiPanel.openTask('custom', { instruction });
+}
+
 function openEditorContext(event: MouseEvent, origin: 'source' | 'render') {
   const doc = workspace.active; if (!doc) return;
   event.preventDefault();
@@ -2127,8 +2372,14 @@ function openEditorContext(event: MouseEvent, origin: 'source' | 'render') {
     items.push({ id: 'block-operations', label: '块操作', icon: 'swap', children });
   }
   if (!items.some(item => item.id === 'table-operations')) items.push({ id: 'table-operations', label: '表格', icon: 'table', disabled: true });
+  // v0.3.2：编辑区右键 AI 次级入口；有选区时润色/改写只作用于选区。
+  items.push({ id: 'ai-assist', label: 'AI 助手', icon: 'sparkle', children: [
+    item('ai-polish', 'AI 润色', () => { void aiPanel?.openTask('polish'); }, false, 'sparkle'),
+    item('ai-rewrite', 'AI 改写', () => { openAiEditorTask('rewrite'); }, false, 'sparkle'),
+    item('ai-explain', 'AI 解释', () => { openAiEditorTask('explain'); }, false, 'sparkle'),
+  ] });
   for (const extend of editorContextHooks) extend({ doc, origin, items, cell, writable, selected, run, copyText, pasteText, tableCells: cell ? selectedTableCells(cell) : [] });
-  const order = ['format', 'mark-color', 'headings', 'mark-bg', 'mark-size', 'insert', 'table-operations', 'block-operations'];
+  const order = ['format', 'mark-color', 'headings', 'mark-bg', 'mark-size', 'insert', 'table-operations', 'block-operations', 'ai-assist'];
   const fixed = items.slice(0, items.findIndex(item => item.id === 'format'));
   editorContext.open([...fixed, ...order.flatMap(id => items.filter(item => item.id === id))], event.clientX, event.clientY);
 }
@@ -2150,14 +2401,54 @@ function searchOptions() {
     wholeWord: $<HTMLInputElement>('find-word').checked,
   };
 }
-function updateFind(next: boolean | number = false) { $('find-result').textContent = find(render, searchOptions(), next); }
-$<HTMLInputElement>('find').oninput = () => updateFind();
+const findInput = $<HTMLInputElement>('find'), replaceInput = $<HTMLInputElement>('replace');
+let findComposing = false, findTimer: ReturnType<typeof setTimeout> | undefined;
+function updateFind(next: boolean | number = false) {
+  if (findTimer) { clearTimeout(findTimer); findTimer = undefined; }
+  // 中文输入法组合期间不扫描、不更新装饰，避免重排打断候选上屏或让焦点跳走。
+  if (findComposing && !next) return;
+  $('find-result').textContent = find(render, searchOptions(), next);
+}
+function scheduleFind() {
+  if (findComposing) return;
+  if (findTimer) clearTimeout(findTimer);
+  findTimer = setTimeout(() => { findTimer = undefined; updateFind(); }, 48);
+}
+function openFind(target: 'find' | 'replace') {
+  const doc = workspace.active;
+  if (!doc || doc.welcome || doc.kind !== 'markdown') return;
+  if (target === 'replace' && doc.readOnly) return;
+  $('search-bar').hidden = false;
+  const input = target === 'replace' ? replaceInput : findInput;
+  // 直接显示并聚焦，不再对整个 #app 做克隆式交叉淡入：输入框不会在动画/快照期间失焦。
+  input.focus({ preventScroll: true });
+  if (target === 'find') input.select();
+  updateFind();
+}
+function closeFind() {
+  if (findTimer) { clearTimeout(findTimer); findTimer = undefined; }
+  findComposing = false;
+  $('search-bar').hidden = true;
+  find(render, { query: '', regex: false, caseSensitive: false, wholeWord: false });
+  restoreSelections();
+}
+for (const [input, onText] of [[findInput, true], [replaceInput, false]] as const) {
+  input.addEventListener('compositionstart', () => { if (onText) findComposing = true; });
+  input.addEventListener('compositionend', () => { if (onText) { findComposing = false; scheduleFind(); } });
+  if (onText) input.addEventListener('input', scheduleFind);
+}
 for (const id of ['find-regex', 'find-case', 'find-word']) $<HTMLInputElement>(id).onchange = () => updateFind();
 document.addEventListener('keydown', event => {
   if ($<HTMLDialogElement>('math-dialog').open) return;
   if (document.querySelector('#settings-dialog[open], #help-dialog[open]')) return;
   if (!(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
+  const inSearch = !!closestOf(event.target, '#find, #replace');
+  if (inSearch) {
+    if (key === 'f') { event.preventDefault(); openFind('find'); }
+    else if (key === 'h' && workspace.active && !workspace.active.readOnly) { event.preventDefault(); openFind('replace'); }
+    return;
+  }
   if (closestOf(event.target, '.inline-editor') && ['b', 'i', 'z', 'y', 'k', '1', '2', '3', '4', '5', '6'].includes(key)) return;
   if (!workspace.active && !['n', 'o'].includes(key)) { event.preventDefault(); return; }
   if (key === 'tab') { event.preventDefault(); action(() => cycleTab(event.shiftKey ? -1 : 1)); }
@@ -2165,8 +2456,8 @@ document.addEventListener('keydown', event => {
   else if (key === 'o' && event.shiftKey) { event.preventDefault(); toggleOutline(); }
   else if (key === 'r' && event.shiftKey) { event.preventDefault(); action(() => { if (workspace.active && !workspace.active.composition) crossfade([$('app')],()=>schedulePreview(0, true)); }); }
   else if (key === 'v' && event.shiftKey) { event.preventDefault(); action(switchMode); }
-  else if (key === 'f') { event.preventDefault(); crossfade([$('app')],()=>{ $('search-bar').hidden = false; $<HTMLInputElement>('find').focus(); }); }
-  else if (key === 'h') { event.preventDefault(); if (workspace.active && !workspace.active.readOnly) crossfade([$('app')],()=>{ $('search-bar').hidden = false; $<HTMLInputElement>('replace').focus(); }); }
+  else if (key === 'f') { event.preventDefault(); openFind('find'); }
+  else if (key === 'h') { event.preventDefault(); if (workspace.active && !workspace.active.readOnly) openFind('replace'); }
   else if (workspace.active?.readOnly && ['b', 'i', 'z', 'y', 'k', '1', '2', '3', '4', '5', '6'].includes(key)) event.preventDefault();
   else if (!$<HTMLDialogElement>('dialog').open && !$<HTMLDialogElement>('pdf-dialog').open && (document.activeElement?.closest('.cm-editor, .ProseMirror') || document.activeElement === document.body) && (key === 'b' || key === 'i' || key === 'k' || /^[1-6]$/.test(key))) {
     event.preventDefault(); action(() => key === 'b' ? boldActive() : key === 'i' ? markActive(schema.marks.em) : key === 'k' ? openLinkDialog() : headingActive(Number(key)));
@@ -2175,7 +2466,8 @@ document.addEventListener('keydown', event => {
   else if (key === 'n') { event.preventDefault(); $( 'new').click(); }
   else if (key === 'o') { event.preventDefault(); $( 'open').click(); }
 }, true);
-$<HTMLInputElement>('find').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); updateFind(event.shiftKey ? -1 : 1); } else if (event.key === 'Escape') $('find-close').click(); };
+findInput.onkeydown = event => { if (event.isComposing || event.keyCode === 229) return; if (event.key === 'Enter') { event.preventDefault(); updateFind(event.shiftKey ? -1 : 1); } else if (event.key === 'Escape') { event.preventDefault(); closeFind(); } };
+replaceInput.onkeydown = event => { if (event.isComposing || event.keyCode === 229) return; if (event.key === 'Escape') { event.preventDefault(); closeFind(); } };
 // 非模态弹窗不响应 Esc（浏览器只对模态弹窗派发 cancel），这里统一补上取消语义。
 document.addEventListener('keydown', event => {
   if (closestOf(event.target, '#settings-shortcuts input')) return;
@@ -2198,6 +2490,8 @@ document.addEventListener('keydown', event => {
   if (document.querySelector('#settings-dialog[open], #help-dialog[open]')) return;
   if (event.defaultPrevented) return;
   const target = event.target as HTMLElement | null;
+  // 查找/替换输入框内保留原生文本编辑按键，应用快捷键不抢焦点、不改文档。
+  if (closestOf(target, '#find, #replace')) return;
   const typing = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
   for (const command of shortcutCommands) {
     const binding = shortcutOf(command.id);
@@ -2322,21 +2616,27 @@ function rememberWorkspace(force = false): Promise<void> {
   return saveSettings({ last_session, reading_positions });
 }
 async function restoreWorkspace() {
-  const last = settings().last_session, recoveredActive = workspace.activeId;
+  // 恢复快照按更新时间升序加入工作区；没有已保存路径的上次活动文档（例如未命名草稿）取最后更新的快照。
+  const recoveredActive = [...workspace.documents.values()].filter(doc => doc.recovered).at(-1)?.id ?? workspace.activeId;
+  const last = settings().last_session;
   if (isTauri() && last) {
     if (last.folder) {
       try { await filesPanel.openFolder(last.folder, false); }
       catch (reason) { workspaceRestoreErrors.push(`上次文件夹无法恢复：${last.folder}（${String(reason)}）`); }
     }
-    for (const path of last.files) {
+    folderContextRoot = last.folder ?? null;
+    // v0.3.4 反馈2：恢复只认退出应用那一刻保存的最后会话。旧的“按文件夹记忆”只用于应用内切回文件夹，
+    // 不能再覆盖 last_session，否则会把历史上打开过但已关闭的文档与过时的活动文件重新恢复出来。
+    const restoreFiles = last.files ?? [];
+    for (const path of restoreFiles) {
       try { await openPath(path, true); }
       catch (reason) { workspaceRestoreErrors.push(`上次文件无法恢复：${path}（${String(reason)}）`); }
     }
-    const ranks = new Map(last.files.map((path, index) => [pathKey(path), index]));
+    const ranks = new Map(restoreFiles.map((path, index) => [pathKey(path), index]));
     workspace.documents = new Map([...workspace.documents].sort(([, a], [, b]) => (ranks.get(pathKey(a.path ?? '')) ?? Infinity) - (ranks.get(pathKey(b.path ?? '')) ?? Infinity)));
-    const active = [...workspace.documents.values()].find(doc => samePath(doc.path, last.active_file));
+    const active = last.active_file ? [...workspace.documents.values()].find(doc => samePath(doc.path, last.active_file)) : null;
     if (active) workspace.switchTo(active.id);
-    else if (!last.active_file && workspace.documents.has(recoveredActive)) workspace.switchTo(recoveredActive);
+    else if (workspace.documents.has(recoveredActive)) workspace.switchTo(recoveredActive);
     filesPanel.select(last.sidebar_tab === 'files'); toggleOutline(!last.sidebar_visible); showDocument();
   }
   restoringWorkspace = false;
@@ -2404,6 +2704,8 @@ if (workspace.active && settings().default_mode === 'read') workspace.active.rea
 if (isTauri()) {
   autosaveTimer = setInterval(() => { flushInline(); void autosaveNow(); }, 60_000);
   const appWindow = getCurrentWindow();
+  void restoreWindowState();
+
   await appWindow.onDragDropEvent(event => {
     const payload = event.payload;
     if (payload.type !== 'drop') return;
@@ -2424,7 +2726,7 @@ if (isTauri()) {
 }
 toggleOutline(false);
 showDocument();
-if(isTauri()) externalSync=await setupExternalSync({workspace,folder:()=>filesPanel.root,refreshFolder:()=>filesPanel.refresh(),capture:()=>{if(workspace.active)captureView(workspace.active,render,source);},show:showDocument,status,saveCopy:doc=>saveDocument(doc,true),fail:error});
+if(isTauri()) externalSync=await setupExternalSync({workspace,folder:()=>filesPanel.root,refreshFolder:()=>filesPanel.refresh(),aiTurn:()=>aiTurnActive,reloadInPlace:()=>refreshActiveInPlace(),capture:()=>{if(workspace.active)captureView(workspace.active,render,source);},show:showDocument,status,saveCopy:doc=>saveDocument(doc,true),fail:error});
 await restoreWorkspace();
 void externalSync?.update().catch(error);
 let readingTimer:ReturnType<typeof setTimeout>|undefined;
@@ -2458,6 +2760,8 @@ if (isTauri()) {
   try {
     const { listen } = await import('@tauri-apps/api/event');
     await listen('single-instance', () => { void action(consumeLaunch); });
+    // v0.3.2：设置页的模板详情双击把文件交回主窗口现有查看器打开。
+    await listen<{ path: string }>('ai-open-path', event => { void action(async () => { await openPath(event.payload.path); }); });
   } catch (reason) { error(reason); }
 }
 const views = setupViewPresets({
@@ -2483,6 +2787,7 @@ try {
     const themeChanged = document.documentElement.dataset.theme !== resolvedTheme();
     const applyCore = () => {
       applyMotion();
+      void refreshTexExportDir();
       applyUiScale(settings().ui_scale);
       $<HTMLSelectElement>('theme').value = settings().theme;
       $<HTMLSelectElement>('default-mode').value = settings().default_mode;
@@ -2499,10 +2804,16 @@ try {
   let preferencesReady:Promise<unknown>|undefined;
   const ensurePreferences=()=>preferencesReady??=import('./ui/preferences').then(module=>module.setupPreferences({open:openFloating,close:closeFloating,fonts:fontChoices,applied:applyPreferences,checkUpdates:openUpdateWindow}));
   $('settings-open').onclick=()=>{if(isTauri())void invoke('open_settings_window').catch(error);else void ensurePreferences().then(()=>$('settings-open').click()).catch(error);};
-  $('help-menu').onclick=()=>{if(isTauri()){void invoke('open_aux_window',{kind:'help'}).catch(error);return;}void ensurePreferences().then(()=>$('help-menu').click()).catch(error);};
+  $('help-menu').onclick=()=>{ appLog('info', 'open help');if(isTauri()){void invoke('open_aux_window',{kind:'help'}).catch(error);return;}void ensurePreferences().then(()=>$('help-menu').click()).catch(error);};
   if(isTauri()){
     const {listen}=await import('@tauri-apps/api/event');
-    await listen('settings-changed',async()=>{await loadSettings();applyPreferences();},{target:'main'});
+    await listen('settings-changed',async()=>{
+      const before = JSON.stringify({ ...settings(), last_update_check: 0 });
+      await loadSettings();
+      // 检查更新只记录时间戳，不属于界面偏好；不得借机重放 AI 显隐/页面等业务状态。
+      if (JSON.stringify({ ...settings(), last_update_check: 0 }) === before) return;
+      applyPreferences();
+    },{target:'main'});
     setupUpdateIndicator({open:openUpdateWindow,fail:error});
   }
 
@@ -2510,12 +2821,241 @@ try {
   renderMenuShortcuts();
 } catch (reason) { console.error('设置界面初始化失败', reason); throw reason; }
 setupReadingWidth(paper, reason => error(reason));
+// v0.3.1：状态栏中间的 TeX 输出目录，点击选择目录并即时保存。
+document.getElementById('tex-output-status')?.addEventListener('click', async () => {
+  if (!isTauri()) return;
+  try {
+    const picked = await invoke<string | null>('pick_tex_output_directory');
+    if (!picked) return;
+    await saveSettings({ tex_output_dir: picked });
+    await refreshTexExportDir();
+    window.dispatchEvent(new Event('mdre:settings-applied'));
+    status();
+  } catch (reason) { error(reason); }
+});
 setupWord({ workspace, flush: () => flushInline(), fail: error, message: text => { $('status-text').textContent = text; }, open: async (path: string) => { await openPath(path); } });
+// v0.3.4：移除 AI 面板的“隐藏/显示渲染页”功能，不再改变主编辑区布局。
+const openAiSettings = () => { appLog('info', 'open settings'); if (isTauri()) void invoke('open_settings_window').catch(error); else { $('settings-open').click(); } };
+const refreshAfterAi = async () => { await externalSync?.refresh().catch(() => {}); status(); };
+aiPanel = setupAiPanel({
+  activeDocument: () => {
+    const doc = workspace.active;
+    if (!doc || doc.welcome) return null;
+    return { title: documentTitle(doc), path: doc.path, kind: doc.kind, source: doc.source, dirty: doc.dirty };
+  },
+  workspaceRoot: () => filesPanel.root ?? (workspace.active?.path ? directoryOf(workspace.active.path) : null),
+  saveActive: async () => { const doc = workspace.active; if (!doc || doc.welcome) return false; return saveDocument(doc, !doc.path); },
+  flush: () => { if (workspace.active) flushInline(workspace.active); },
+  selectionText: () => {
+    const doc = workspace.active;
+    if (!doc || doc.welcome || doc.kind !== 'markdown') return '';
+    const selected = doc.selection.source;
+    return selected.to > selected.from ? doc.source.slice(selected.from, selected.to) : '';
+  },
+  texContext: async () => auxViews?.aiTexContext() ?? null,
+  openPath: async path => { await openPath(path); },
+  compileTex: async () => { await auxViews?.compileTex(); },
+  revealPath: async (path, line, column) => {
+    await openPath(path);
+    const doc = workspace.active;
+    if (!doc || doc.welcome) throw new Error('无法打开：' + path);
+    if (doc.kind !== 'markdown' && doc.kind !== 'code' && doc.kind !== 'text') {
+      // 只读查看器没有统一行定位能力，正确打开对应文件即可；TeX/表格有各自的定位工具。
+      return;
+    }
+    const lines = doc.source.split('\n');
+    const targetLine = Math.min(Math.max(1, line || 1), lines.length);
+    const offset = lines.slice(0, targetLine - 1).join('\n').length
+      + Math.max(0, Math.min((column ?? 1) - 1, (lines[targetLine - 1] ?? '').length));
+    if (doc.kind === 'markdown') {
+      // Markdown 富文本与源码共用 document source offsets：定位源码光标并刷新到对应位置。
+      source.dispatch({ selection: { anchor: offset }, scrollIntoView: true });
+      source.focus();
+    } else {
+      // 代码/纯文本由 AuxViews 的 CodeMirror 编辑器承载，通过其既有 reveal 接口定位。
+      auxViews?.revealCode?.(doc.id, targetLine, column ?? 1);
+    }
+  },
+  fileExists: async path => {
+    try { return await invoke<boolean>('path_is_file', { path }); } catch { return false; }
+  },
+  refreshExternal: refreshAfterAi,
+  openSettings: openAiSettings,
+  // AI 修改 TeX 后同步已打开的 TeX 视图并标为“待编译”；编译由用户手动触发，不在这里自动执行。
+  texChanged: async (paths: string[]) => {
+    await externalSync?.refresh().catch(() => {});
+    const active = workspace.active;
+        if (active?.kind === 'tex' && active.path && paths.some(path => samePath(path, active.path!))) {
+          showDocument();
+          window.dispatchEvent(new CustomEvent('mdre:tex-edited', { detail: active.id }));
+        }
+  },
+  status: text => { $('status-text').textContent = text; },
+  fail: reason => error(reason),
+  setAiTurn: active => { aiTurnActive = active; },
+  promptEnableAi: showAiEnableDialog,
+  openHelp: () => $('help-menu').click(),
+  captureOpenDocuments: () => [...workspace.documents.values()].filter(doc => doc.path && !doc.welcome).map(doc => ({ path: doc.path!, text: doc.source })),
+  language: () => settings().language,
+});
+$('ai-toggle').onclick = () => aiPanel?.toggle();
+$('ai-status').onclick = () => aiPanel?.toggle(true);
 // 原型验收桥：只暴露当前应用内的文档状态与统一 IPC 入口，不参与导出页面。
-Object.assign(window, { mdre: { workspace, source, render, recovery, schedulePreview, exportPdf, exportHtml, openDraft, openFloating, closeFloating, showDocument, staticHtml, switchTo, resolveImage, saveQueue, openPath, saveDocument, saveTo, closeTab, newBlankTab, cycleTab, autosaveNow, closeWindow, invoke, v025: (name: string, ...args: unknown[]) => callV025Api(name, ...args), exportShareCopy: (path?: string) => callV025Api('exportShareCopy', path), closeRequest: () => getCurrentWindow().close(), get allowClose() { return allowClose; }, get composing() { return compositionBase !== null || !!workspace.active?.composition; }, filesPanel, paper, sidebar, get queuedRefresh() { return queuedRefresh; } } });
+Object.assign(window, { mdre: { workspace, source, render, recovery, schedulePreview, exportPdf, exportHtml, openDraft, openFloating, closeFloating, showDocument, staticHtml, switchTo, resolveImage, saveQueue, openPath, saveDocument, saveTo, closeTab, newBlankTab, cycleTab, autosaveNow, closeWindow, invoke, ai: aiPanel, v025: (name: string, ...args: unknown[]) => callV025Api(name, ...args), exportShareCopy: (path?: string) => callV025Api('exportShareCopy', path), closeRequest: () => getCurrentWindow().close(), get allowClose() { return allowClose; }, get composing() { return compositionBase !== null || !!workspace.active?.composition; }, filesPanel, paper, sidebar, texArtifactDir: () => auxViews?.currentTexArtifactDir() ?? '', texImageRows: () => auxViews?.texImageRows() ?? [], texDiagnostics: () => auxViews?.aiTexDiagnostics() ?? [], texImageJump: (index: number) => auxViews?.jumpTexImage(index), texImageOpen: (index: number) => auxViews?.openTexImage(index), get queuedRefresh() { return queuedRefresh; } } });
+// v0.3.2：MCP 应用状态发布与动作执行（dsh 通过本机 MCP 查询面板/执行应用动作）。
+function showAiEnableDialog() {
+  document.querySelector('dialog.ai-info-dialog')?.remove();
+  const dialog = document.createElement('dialog'); dialog.className = 'ai-info-dialog';
+  dialog.innerHTML = '<h3>AI 助手未启用</h3><p>请先在“设置 → AI”中启用 AI 助手。启用后会自动检测本机 AI 环境。</p><div class="ai-info-actions"><button type="button" data-action="settings">打开设置</button><button type="button" class="primary-button" data-action="close">知道了</button></div>';
+  document.body.append(dialog);
+  dialog.querySelector('[data-action="close"]')!.addEventListener('click', () => { dialog.close(); dialog.remove(); });
+  dialog.querySelector('[data-action="settings"]')!.addEventListener('click', () => { dialog.close(); dialog.remove(); openAiSettings(); });
+  dialog.showModal();
+}
+async function showAiDetectDialog() {
+  appLog('info', 'open ai environment');
+  try { await invoke('open_aux_window', { kind: 'environment' }); }
+  catch (reason) { error(reason); }
+}
+function installMcpBridge() {
+  const mdre = (window as unknown as { mdre: Record<string, any> }).mdre;
+  if (!mdre) return;
+  const docs = () => [...workspace.documents.values()].filter(doc => !doc.welcome);
+  const docByPath = (target: string) => docs().find(doc => doc.path && samePath(doc.path, target));
+  const absoluteWorkspacePath = (target: string) => {
+    if (/^[A-Za-z]:[\\/]/.test(target) || target.startsWith('\\\\')) return target;
+    const root = filesPanel.root;
+    if (!root) throw new Error('请先打开文件夹或保存文档，才能使用相对路径');
+    return root.replace(/[\\/]+$/, '') + '\\' + target.replace(/^[\\/]+/, '').replace(/\//g, '\\');
+  };
+  const splitPath = (target: string) => { const normalized = target.replace(/\//g, '\\'); const index = normalized.lastIndexOf('\\'); return index <= 0 ? { parent: normalized, name: '' } : { parent: normalized.slice(0, index), name: normalized.slice(index + 1) }; };
+  const outlineFor = (doc: DocumentSession): Array<{ level: number; text: string; line: number }> => {
+    if (doc.kind === 'tex' && doc.path) return (auxViews?.texOutline(doc.path) ?? []).map(entry => ({ level: entry.level, text: entry.text, line: entry.line }));
+    if (doc.kind !== 'markdown') return [];
+    try { return outlineEntries(doc.model).map(entry => ({ level: entry.level, text: entry.text, line: doc.source.slice(0, entry.from).split('\n').length })); } catch { return []; }
+  };
+  const texStates = () => auxViews?.aiTexDiagnostics() ?? [];
+  setupMcp({
+    status: text => { $('status-text').textContent = text; },
+    fail: error,
+    confirm: (tool, args) => aiPanel?.confirmTool(tool, args) ?? Promise.resolve(false),
+    snapshot: () => {
+      const list = docs();
+      const active = workspace.active;
+      const byPath: Record<string, Array<{ level: number; text: string; line: number }>> = {};
+      for (const doc of list) if (doc.path) byPath[doc.path] = outlineFor(doc);
+      const keep = ['theme', 'language', 'font_size', 'line_height', 'tex_engine', 'tex_shell_escape', 'ai_permission_mode', 'ai_approval', 'ai_model', 'ai_reasoning', 'show_source', 'sidebar_visible', 'toolbar_visible'];
+      const publicSettings: Record<string, unknown> = {};
+      for (const key of keep) publicSettings[key] = (settings() as unknown as Record<string, unknown>)[key];
+      const problemsPanel = document.querySelector<HTMLElement>('.aux-tex-problems');
+      const logPanel = document.querySelector<HTMLElement>('.aux-tex-log');
+      // v0.3.4：MCP 运行态只投影真实可得的状态；无法可靠取得的字段（如 PDF 页数）不伪造。
+      const panel = (id: string) => { const element = document.getElementById(id); return !!element && !element.hidden; };
+      const sidebarImages = panel('images-view');
+      const sidebarFiles = !sidebarImages && panel('files-view');
+      const sidebarOutline = !sidebarImages && !sidebarFiles && panel('outline-view');
+      const sidebarTab = sidebarImages ? 'images' : sidebarFiles ? 'files' : sidebarOutline ? 'outline' : (filesPanel.fileView ? 'files' : 'outline');
+      const dialogs = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].slice(0, 20).map(dialog => dialog.id || dialog.getAttribute('aria-label') || (typeof dialog.className === 'string' && dialog.className) || 'dialog');
+      const aiDot = document.getElementById('ai-dot');
+      const aiModelElement = document.getElementById('ai-model-text');
+      const aiModelText = (aiModelElement?.textContent?.trim() ?? '').replace(/^(模型|Model)\s+/i, '');
+      const activeSheet = active && (active.kind === 'sheet' || active.kind === 'csv') ? document.querySelector<HTMLElement>('.mdre-sheet-tab.is-active') : null;
+      const activeSheetName = activeSheet?.textContent?.trim() ?? '';
+      const activeSheetIndex = activeSheet ? [...(activeSheet.parentElement?.children ?? [])].indexOf(activeSheet) : -1;
+      const texFiles = texStates();
+      const viewerKinds = ['pdf', 'docx', 'ppt', 'sheet', 'image', 'media', 'notebook'];
+      return {
+        permissionMode: settings().ai_permission_mode,
+        dangerConfirm: settings().ai_confirm_danger,
+        workspaceRoot: filesPanel.root ?? (active?.path ? directoryOf(active.path) : null),
+        documents: list.map(doc => ({
+          id: doc.id, title: documentTitle(doc), path: doc.path, kind: doc.kind, dirty: doc.dirty,
+          active: workspace.active?.id === doc.id, readOnly: doc.readOnly,
+          readOnlyReason: doc.readOnly ? (doc.welcome ? 'welcome' : viewerKinds.includes(doc.kind) ? 'format' : 'view-mode') : null,
+          mode: doc.readOnly ? 'read' : 'edit',
+          saveState: doc.saveState,
+          encoding: doc.encoding,
+          source: doc.source,
+          selection: { from: doc.selection.source.from, to: doc.selection.source.to, active: doc.selection.active },
+        })),
+        outline: { activePath: active?.path ?? null, byPath },
+        images: docs().filter(doc => doc.kind === 'tex' && doc.path).flatMap(doc => (auxViews?.texImages(doc.path!) ?? []).map(row => ({ document: doc.path ?? '', index: row.index + 1, name: row.name, command: row.raw, path: row.resolved, exists: row.exists }))),
+        panels: { files: !$('outline-panel').hidden && sidebarTab === 'files', outline: !$('outline-panel').hidden && sidebarTab === 'outline', images: !$('outline-panel').hidden && sidebarTab === 'images', ai: aiPanel?.isOpen() ?? false, tex_problems: !!problemsPanel && !problemsPanel.hidden, tex_log: !!logPanel && !logPanel.hidden },
+        ui: {
+          viewMode: active?.readOnly ? 'read' : 'edit', sourceVisible, activeKind: active?.kind ?? null,
+          aiPanelOpen: aiPanel?.isOpen() ?? false, theme: settings().theme,
+          sidebarVisible: !$('outline-panel').hidden, sidebarTab, dialogs,
+          toolbarVisible: !document.body.classList.contains('toolbar-hidden'),
+        },
+        ai: {
+          enabled: settings().ai_enabled, open: aiPanel?.isOpen() ?? false,
+          state: aiDot?.dataset.state ?? 'unknown',
+          stateLabel: document.getElementById('ai-state-text')?.textContent?.trim() ?? '',
+          model: aiModelText || null, permission: settings().ai_permission_mode,
+        },
+        settings: publicSettings,
+        capabilities: CAPABILITIES,
+        tex: { files: texFiles },
+        runtime: { sheet: activeSheet && activeSheetName ? { name: activeSheetName, index: activeSheetIndex } : null },
+      };
+    },
+    actions: {
+      openDocument: async (target: string) => { const path = absoluteWorkspacePath(target); await openPath(path); return { opened: path }; },
+      activateDocument: async (target: string) => { const path = absoluteWorkspacePath(target); const doc = docByPath(path); if (!doc) throw new Error('文档未打开：' + target); switchTo(doc.id); return { activated: target }; },
+      saveDocument: async (target?: string) => { const path = target ? absoluteWorkspacePath(target) : undefined; const doc = path ? docByPath(path) : workspace.active; if (!doc || doc.welcome) throw new Error('没有可保存的文档'); await saveDocument(doc, false); return { saved: doc.path ?? doc.title }; },
+      closeDocument: async (target?: string) => { const path = target ? absoluteWorkspacePath(target) : undefined; const doc = path ? docByPath(path) : workspace.active; if (!doc) throw new Error('文档未打开：' + String(target)); await closeTab(doc.id); return { closed: target ?? doc.title }; },
+      setPanel: async (panel: string, visible: boolean) => {
+        if (panel === 'files') { toggleOutline(true); filesPanel.select(true); }
+        else if (panel === 'outline') { toggleOutline(true); filesPanel.select(false); }
+        else if (panel === 'images') { toggleOutline(true); (document.getElementById('sidebar-images') as HTMLButtonElement | null)?.click(); }
+        else if (panel === 'ai') { if (visible) aiPanel?.toggle(true); else aiPanel?.toggle(false); }
+        else if (panel === 'tex_problems') { const button = document.getElementById('tex-problems-toggle') as HTMLElement | null; if (!button) throw new Error('当前没有 TeX 视图'); button.click(); }
+        else if (panel === 'tex_log') { const button = document.getElementById('tex-log-toggle') as HTMLElement | null; if (!button) throw new Error('当前没有 TeX 视图'); button.click(); }
+        else throw new Error('未知面板：' + panel);
+        return { panel, visible };
+      },
+      setViewMode: async (mode: string) => { const doc = workspace.active; if (!doc) throw new Error('没有激活文档'); doc.readOnly = mode === 'read'; showDocument(); return { mode }; },
+      revealEditor: async (target: string, line: number, column?: number) => { await openPath(target); const doc = workspace.active; if (!doc) throw new Error('无法打开：' + target); const targetLine = Math.min(Math.max(1, line), doc.source.split('\n').length); const offset = doc.source.split('\n').slice(0, targetLine - 1).join('\n').length + Math.max(0, Math.min((column ?? 1) - 1, (doc.source.split('\n')[targetLine - 1] ?? '').length)); source.dispatch({ selection: { anchor: offset }, scrollIntoView: true }); source.focus(); return { path: target, line: targetLine }; },
+      compileTex: async (target: string, engine?: string, shellEscape?: boolean) => { if (workspace.active?.kind === 'tex' && workspace.active.path && samePath(target, workspace.active.path)) { const result = await auxViews?.compileTex(); return result ?? { success: false, compiled: target, error: '当前 TeX 视图无法编译或已有编译正在进行。' }; } const result = await invoke<TexCompileResult>('compile_tex_preview', { path: target, engine: engine ?? settings().tex_engine, shellEscape: shellEscape ?? settings().tex_shell_escape }); $('status-text').textContent = (result.success ? '已编译 ' : '编译失败 ') + target; return result; },
+      cleanArtifacts: async (target: string) => {
+        // 只清理应用预览缓存；绝不扫描或删除 TeX 源文件目录中的任何文件。
+        const info = await invoke<{ artifact_dir: string }>('tex_preview_info', { path: target });
+        let removed: string[] = [];
+        try { removed = await invoke<string[]>('clean_tex_artifacts', { path: target, outputDir: info.artifact_dir }); } catch { /* 尚未生成预览目录时视为无产物 */ }
+        return { removed };
+      },
+      exportArtifacts: async (target: string, outputDir?: string) => { const result = await invoke<{ artifact_dir?: string; output_dir?: string }>('compile_tex_preview', { path: target, engine: settings().tex_engine, shellEscape: settings().tex_shell_escape }); const artifactDir = result.artifact_dir ?? result.output_dir; if (!artifactDir) throw new Error('没有可导出的产物'); const artifacts = await invoke<Array<{ name: string }>>('list_tex_artifacts', { artifactDir }); const destination = outputDir || settings().tex_output_dir || directoryOf(target); const exported = await invoke<string[]>('export_tex_artifacts', { artifactDir, outputDir: destination, names: artifacts.map(item => item.name) }); return { outputDir: destination, exported }; },
+      setTexEngine: async (engine: string) => { await saveSettings({ tex_engine: engine as 'auto' | 'xelatex' | 'lualatex' | 'pdflatex' }); window.dispatchEvent(new Event('mdre:settings-applied')); return { engine }; },
+      syncTex: async (target: string, line: number, column?: number) => { const directory = auxViews?.currentTexArtifactDir(); if (!directory) throw new Error('该 TeX 文件还没有编译产物'); const artifacts = await invoke<Array<{ name: string }>>('list_tex_artifacts', { artifactDir: directory }); const pdf = artifacts.find(item => item.name.toLowerCase().endsWith('.pdf')); if (!pdf) throw new Error('没有 PDF 产物'); return invoke('synctex_forward', { texPath: target, pdfPath: directory + '\\' + pdf.name, line, column: column ?? 1 }); },
+      createFile: async (target: string) => { const { parent, name } = splitPath(absoluteWorkspacePath(target)); const created = await invoke<string>('create_entry', { parent, name, isDir: false }); await filesPanel.refresh(); return { created }; },
+      createFolder: async (target: string) => { const { parent, name } = splitPath(absoluteWorkspacePath(target)); const created = await invoke<string>('create_entry', { parent, name, isDir: true }); await filesPanel.refresh(); return { created }; },
+      renameFile: async (from: string, to: string) => { const source = absoluteWorkspacePath(from); const target = absoluteWorkspacePath(to); const { name } = splitPath(target); const renamed = await invoke<string>('rename_entry', { path: source, newName: name }); await filesPanel.refresh(); return { renamed }; },
+      revealFile: async (target: string) => { const path = absoluteWorkspacePath(target); await invoke('reveal_entry', { path }); return { revealed: target }; },
+      deleteFile: async (target: string) => { const path = absoluteWorkspacePath(target); await invoke('delete_entry', { path }); await filesPanel.refresh(); return { deleted: target }; },
+    },
+  });
+  scheduleMcpState();
+}
+installMcpBridge();
+window.addEventListener('mdre:tex-diagnostics', () => scheduleMcpState());
+let lastAiEnabled = settings().ai_enabled;
+window.addEventListener('mdre:settings-applied', () => {
+  scheduleMcpState();
+  const enabled = settings().ai_enabled;
+  if (enabled && !lastAiEnabled) void showAiDetectDialog();
+  lastAiEnabled = enabled;
+});
+void (async () => {
+  const { listen } = await import('@tauri-apps/api/event');
+  await listen<{ path: string; line: string }>('tex://compile-log', event => {
+    auxViews?.receiveCompileLog(event.payload.path, event.payload.line);
+    scheduleMcpState();
+  });
+  await listen<{ path: string }>('tex://compile-end', () => { setTimeout(() => scheduleMcpState(), 400); });
+})();
 if (workspaceRestoreErrors.length) error(workspaceRestoreErrors.join('\n'));
 
-// MDRE 0.2.5：图片管理、可分享副本、剪贴板互通与表格操作统一从扩展模块接入。
+// MarkFlow AW 0.2.5：图片管理、可分享副本、剪贴板互通与表格操作统一从扩展模块接入。
 provideV025Env({
   platform: 'desktop',
   workspace, render, source, schema,
@@ -2536,24 +3076,3 @@ provideV025Env({
   saveSettings: patch => saveSettings(patch),
 });
 initV025();
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

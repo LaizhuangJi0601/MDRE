@@ -1,0 +1,85 @@
+/*
+ * Optional companion styles for the CSV editor's extended affordances:
+ * multi-cell selection highlight, header highlight, drag-select cursor and the
+ * Ctrl+F find bar. Import after `spreadsheet.css`; without this file the
+ * features still work and the focused cell keeps its normal outline.
+ */
+
+.mdre-csv-cell.is-selected {
+  background: color-mix(in srgb, var(--mdre-sheet-accent, var(--accent, #2f6fed)) 16%, var(--mdre-sheet-bg, Canvas));
+}
+
+.mdre-csv-cell.is-active {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--mdre-sheet-accent, var(--accent, Highlight));
+  outline-offset: -2px;
+}
+
+.mdre-csv-column.is-selected,
+.mdre-csv-row.is-selected,
+.mdre-csv-corner.is-selected {
+  color: var(--mdre-sheet-fg, var(--text, CanvasText));
+  background: color-mix(in srgb, var(--mdre-sheet-accent, var(--accent, #2f6fed)) 24%, var(--mdre-sheet-bg, Canvas));
+}
+
+.mdre-csv.is-selecting {
+  cursor: cell;
+}
+
+.mdre-csv.is-selecting .mdre-csv-cell {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.mdre-csv-button.mdre-csv-button-insert {
+  padding-inline: 5px;
+}
+/* 标题行同时容纳结构化插入与尾部操作时仍保持单行：略收紧按钮，极窄AI展开宽度允许横向滚动而不是裁掉按钮。 */
+.compact-title-row > #doc-toolbar:has(.mdre-csv-toolbar) { overflow-x:auto; overflow-y:hidden; scrollbar-width:thin; }
+.compact-title-row .mdre-csv-toolbar .mdre-csv-button { padding-inline:6px; font-size:11px; }
+/* 大表绘制：离屏行跳过绘制，保留真实行高记忆；不改变DOM、选择、编辑或保存。 */
+.mdre-csv tbody tr { content-visibility:auto; contain-intrinsic-size:auto 27px; }
+
+/* ── Find bar ───────────────────────────────────────────────────────────── */
+.mdre-csv-find {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  color: var(--mdre-sheet-fg, var(--text, CanvasText));
+  border-bottom: 1px solid var(--mdre-sheet-border, var(--border, color-mix(in srgb, currentColor 20%, transparent)));
+  background: var(--mdre-sheet-bg, var(--surface, Canvas));
+  font-size: 12px;
+}
+
+.mdre-csv-find-input {
+  flex: 0 1 260px;
+  min-width: 80px;
+  height: 24px;
+  padding: 0 7px;
+  color: inherit;
+  border: 1px solid var(--mdre-sheet-border, var(--border, GrayText));
+  border-radius: 4px;
+  background: var(--background, Canvas);
+  font: inherit;
+  outline: none;
+}
+
+.mdre-csv-find-input:focus {
+  border-color: var(--mdre-sheet-accent, var(--accent, Highlight));
+}
+
+.mdre-csv-find-status {
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--mdre-sheet-muted, var(--muted, GrayText));
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mdre-csv-find .mdre-csv-button {
+  height: 24px;
+}

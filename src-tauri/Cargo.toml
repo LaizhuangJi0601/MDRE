@@ -1,21 +1,31 @@
 [package]
-name = "mdre"
-version = "0.3.0"
+name = "markflow-aw"
+version = "0.3.4"
 edition = "2021"
+
+# 0.3.1：产品改名为 MarkFlow AW；二进制名与 tauri.conf.json 的 mainBinaryName 保持一致。
+[[bin]]
+name = "MarkFlowAW"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = "=2.7.1"
 
 [dependencies]
-tauri = { version = "=2.12.2", features = ["devtools"] }
+tauri = { version = "=2.12.2", features = ["devtools", "protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# v0.3.4：MCP Bearer token 使用系统安全随机源（与 Tauri/GTK 已缓存的 0.3 版本一致）。
+getrandom = "0.3"
 png = "=0.17.16"
 tokio = { version = "1", features = ["sync", "time"] }
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_Security_Cryptography", "Win32_Networking_WinHttp"] }
 tauri-plugin-single-instance = "2.5.3"
 notify = "8.2"
+# v0.3.2：期刊模板导入需要解压 ZIP；只启用 deflate（模板常见压缩方式），
+# 关闭默认特性避免引入 aes/bzip2/zstd 等无关解码器。ZipWriter 同时供单测生成样本 ZIP。
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
 
 [features]
 default = ["custom-protocol"]
@@ -25,4 +35,3 @@ custom-protocol = ["tauri/custom-protocol"]
 strip = true
 lto = "thin"
 opt-level = "s"
-

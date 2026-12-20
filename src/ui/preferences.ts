@@ -4,6 +4,8 @@ import { setupHelp } from './help';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { settings, saveSettings, shortcutCommands, defaults, type Settings } from '../persistence/settings';
 import { normalizeUiScale, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP, toStylePixels, uiScale } from './ui-scale';
+import { migrateSavedAiModel, modelChoicesFromDiagnostics } from '../ai/models';
+import { appLog } from '../ai/log';
 
 // 帮助资源由构建工具从此目录导入，随程序离线打包。
 const documents = import.meta.glob('../../docs/help/**/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -114,15 +116,48 @@ export function setupPreferences(options: Options) {
     </div><p class="dialog-hint">拖动侧栏右边缘可调整宽度；大纲标题旁的箭头用于折叠和展开。</p></fieldset>
     <fieldset><legend>编辑与文件</legend><div class="settings-grid">
       <label>默认显示源码栏<select name="show_source"><option value="false">关闭（仅显示富文本）</option><option value="true">开启（源码与富文本分栏）</option></select></label>
-      <label>源码栏宽度（%）<input name="split" type="number" min="20" max="80" step="1" required></label>
+      <label>Markdown 源码栏宽度（%）<input name="split" type="number" min="20" max="80" step="1" required></label><label>TeX 源码栏宽度（%）<input name="split_tex" type="number" min="20" max="80" step="1" required></label><label>HTML 源码栏宽度（%）<input name="split_html" type="number" min="20" max="80" step="1" required></label>
       <label>保存前备份份数<input name="backup_count" type="number" min="0" max="20" step="1" required></label>
     </div>
     <div class="settings-tools"><button type="button" id="settings-directory">打开配置目录</button><button type="button" id="settings-association">注册 .md 文件关联</button></div><p id="settings-tool-status" role="status"></p></fieldset>
     <fieldset><legend>Word 转换</legend><div class="settings-grid">
-      <label class="settings-wide">Pandoc 程序路径<input name="pandoc_path" type="text" placeholder="未检测到 Pandoc，请选择 pandoc.exe"></label>
-      <label class="settings-wide">Word 参考样式（可选）<input name="word_reference" type="text" placeholder="完整的 .docx 文件路径"></label>
-    </div><div class="settings-tools"><button type="button" id="pandoc-browse">选择 pandoc.exe</button><button type="button" id="pandoc-detect">检测 Pandoc</button><button type="button" id="reference-browse">选择参考 DOCX</button></div><p class="dialog-hint">Pandoc 不随 MDRE 分发。路径必须具体到 pandoc.exe，不能只填文件夹；清空路径恢复自动检测。</p><p id="pandoc-status" role="status"></p></fieldset>
-    <fieldset><legend>快捷键</legend><p class="dialog-hint">点入后按组合键；Esc 恢复该项默认值。</p><div id="settings-shortcuts" class="shortcut-list"></div></fieldset>
+      <label class="settings-wide settings-path-field"><strong>Pandoc 程序路径</strong><span class="settings-path-control"><input name="pandoc_path" type="text" placeholder="未检测到 Pandoc，请选择 pandoc.exe"><button type="button" id="pandoc-browse">选择</button></span></label>
+      <label class="settings-wide settings-path-field"><strong>Word 参考样式（可选）</strong><span class="settings-path-control"><input name="word_reference" type="text" placeholder="完整的 .docx 文件路径"><button type="button" id="reference-browse">选择</button></span></label>
+    </div><div class="settings-tools"><button type="button" id="pandoc-detect">检测 Pandoc</button></div><p id="pandoc-status" role="status"></p></fieldset>
+    <fieldset><legend>TeX 编译</legend><div class="settings-grid">
+      <label>编译引擎<select name="tex_engine"><option value="auto">自动（优先 xelatex）</option><option value="xelatex">XeLaTeX</option><option value="lualatex">LuaLaTeX</option><option value="pdflatex">pdfLaTeX</option></select></label>
+      <label>TeX 问题/日志面板常驻<select name="ai_keep_tex_panels"><option value="true">开启</option><option value="false">关闭</option></select></label>
+      <label class="settings-wide settings-path-field"><strong>编译产物输出目录</strong><span class="settings-path-control"><input name="tex_output_dir" type="text" placeholder="留空使用自动选择的目录"><button type="button" id="tex-output-browse">选择</button><button type="button" id="tex-output-clear">恢复默认</button></span></label>
+      <label>允许 shell-escape<select name="tex_shell_escape"><option value="false">关闭</option><option value="true">开启</option></select></label>
+    </div><div class="settings-tools"><button type="button" id="tex-detect">检查本机 TeX</button></div>
+    <p class="dialog-hint" id="tex-output-effective"></p>
+    <div id="tex-toolchain" class="tex-toolchain" role="status"></div>
+    <div class="settings-tools" id="tex-download-links"><button type="button" data-tex-url="https://tug.org/texlive/">下载 TeX Live</button><button type="button" data-tex-url="https://miktex.org/download">下载 MiKTeX</button><button type="button" data-tex-url="https://yihui.org/tinytex/">下载 TinyTeX</button><button type="button" data-tex-url="https://tug.org/texlive/acquire-netinstall.html">网络安装说明</button></div>
+    </fieldset>
+    <fieldset><legend>期刊模板</legend>
+    <div class="settings-tools"><button type="button" id="ai-template-import">导入模板 ZIP…</button><button type="button" id="ai-template-folder">打开模板文件夹</button><button type="button" id="ai-template-get">获取模板…</button></div>
+    <p class="dialog-hint" id="ai-template-status"></p>
+    <div id="ai-template-list" class="ai-template-list" role="list"></div>
+    </fieldset>
+    <fieldset><legend>AI 助手</legend><div class="settings-grid">
+      <label>启用 AI<select name="ai_enabled"><option value="false">关闭</option><option value="true">开启</option></select></label>
+      <label>默认权限<select name="ai_permission_mode"><option value="read-only">仅可查看</option><option value="workspace-write">工作区内修改（推荐）</option><option value="danger-full-access">完全权限</option></select></label>
+      <label>审批策略<select name="ai_approval"><option value="ask">每次确认</option><option value="auto">自动允许（仅完全访问模式）</option></select></label>
+      <label>默认模型<select name="ai_model"><option value="">跟随 dsh 默认</option></select></label>
+      <label>默认推理等级<select name="ai_reasoning"><option value="">跟随 dsh 默认</option><option value="off">Off</option><option value="low">Low</option><option value="high">High</option><option value="max">Max</option></select></label>
+
+      <label>默认显示 AI 面板<select name="ai_panel_visible"><option value="true">开启</option><option value="false">关闭</option></select></label>
+
+      <label>AI 面板宽度（px）<input name="ai_panel_width" type="number" min="360" max="640" step="1"></label>
+      <label>危险动作确认策略<select name="ai_confirm_danger"><option value="workspace">仅工作区修改时确认</option><option value="always">总是确认</option><option value="never">从不确认</option></select></label>
+      <label class="settings-wide settings-path-field"><strong>dsh 程序路径</strong><span class="settings-path-control"><input name="ai_dsh_path" type="text" placeholder="留空自动检测 DSH Desktop；也可选择其 dsh.cmd"><button type="button" id="ai-dsh-browse">选择 dsh.cmd</button></span></label>
+      <label class="settings-wide settings-path-field"><strong>DSH_HOME（配置、凭据和会话目录）</strong><span class="settings-path-control"><input name="ai_dsh_home" type="text" placeholder="留空使用环境变量或 ~/.dsh；也可以手动选择目录"><button type="button" id="ai-dsh-home-browse">选择文件夹</button><button type="button" id="ai-dsh-home-clear">清除</button></span></label>
+    </div>
+    <div class="settings-tools"><button type="button" id="ai-dsh-detect">重新检测</button><button type="button" id="ai-open-config">打开配置目录</button><button type="button" id="ai-copy-diagnostics">复制诊断信息</button><button type="button" id="ai-env-open">MarkFlow 环境检测</button></div>
+    <div id="ai-diagnostics" class="ai-diagnostics" role="status">尚未检测。</div>
+    <p class="dialog-hint">AI 助手调用本机已安装的 dsh CLI（不随包分发）。ACP 是 MarkFlow 与 dsh 之间的协议，不是单独安装的包；AI 需要 DSH Desktop 自带的 dsh，并使用桌面版而非 web 端。Agent 循环、工具与权限由 dsh 执行；MarkFlow AW 负责入口、上下文、快照与回滚。ACP 面板使用 MarkFlow 自己的 dsh 工作目录（首次自动复制本机凭据），只显示 MarkFlow 建立的会话；API Key 留在 dsh 配置中，本页只显示是否存在。AI 通过本机 MCP 按需查询应用面板、编译问题与日志并执行应用动作；查询在仅可查看下可用，修改动作受三档权限约束。dsh 路径留空时优先检测 DSH Desktop；也可以手动选择桌面版 dsh.cmd，或手动指定 DSH_HOME 目录。</p>
+    </fieldset>
+    <fieldset><legend>快捷键</legend><p class="dialog-hint">点入后按组合键；Esc 恢复该项默认值。不同文件类型可分别配置。</p><label class="shortcut-profile">快捷键方案<select id="settings-shortcut-profile"><option value="markdown">Markdown</option><option value="tex">TeX</option><option value="html">HTML</option><option value="code">代码</option></select></label><div id="settings-shortcuts" class="shortcut-list"></div></fieldset>
   </form><div id="settings-error" role="alert"></div><div class="dialog-actions"><button id="settings-help" type="button">帮助</button><button id="settings-update" type="button">检查版本更新</button><button id="settings-defaults" type="button">恢复本页默认</button><button id="settings-close" class="primary-button">关闭</button></div>`;
   document.body.append(dialog);
   if (!document.getElementById('sidebar-files')) { dialog.querySelectorAll<HTMLElement>('[data-desktop-setting], #settings-directory, #settings-association, #settings-tool-status').forEach(element => element.hidden = true); }
@@ -131,8 +166,24 @@ export function setupPreferences(options: Options) {
   const form = dialog.querySelector<HTMLFormElement>('form')!;
   const search = document.createElement('label'); search.className='settings-search'; search.innerHTML='搜索设置 <input type="search" placeholder="输入设置名称或说明" aria-label="搜索设置">';
   const layout=document.createElement('div'); layout.className='settings-layout'; const navigation=document.createElement('nav'); navigation.className='settings-navigation'; navigation.setAttribute('aria-label','设置分类');
-  const sections=[...form.querySelectorAll('fieldset')]; let active=0;
-  const filterSettings=()=>{const query=search.querySelector('input')!.value.trim().toLowerCase(); sections.forEach((section,index)=>{section.hidden=query ? !t(section.textContent!).toLowerCase().includes(query) : index!==active;}); navigation.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-current',String(i===active))); if(!sections[4].hidden) void detectPandoc(); form.scrollTop=0;};
+  // 设置分类：个性化把外观/纸张/侧栏/编辑合并为一个分类，内部用小标题分组。
+  const originalSections = [...form.querySelectorAll<HTMLElement>(':scope > fieldset')];
+  if (originalSections.length >= 4) {
+    const merged = document.createElement('fieldset');
+    const legend = document.createElement('legend'); legend.textContent = '个性化'; merged.append(legend);
+    for (const section of originalSections.slice(0, 4)) {
+      const group = document.createElement('div'); group.className = 'settings-subsection';
+      const heading = document.createElement('h4'); heading.className = 'settings-subheading';
+      heading.textContent = section.querySelector('legend')?.textContent ?? '';
+      group.append(heading);
+      for (const child of [...section.children]) { if (child.tagName === 'LEGEND') continue; group.append(child); }
+      merged.append(group);
+    }
+    originalSections[0].before(merged);
+    originalSections.slice(0, 4).forEach(section => section.remove());
+  }
+  const sections=[...form.querySelectorAll<HTMLElement>(':scope > fieldset')]; let active=0;
+  const filterSettings=()=>{const query=search.querySelector('input')!.value.trim().toLowerCase(); sections.forEach((section,index)=>{section.hidden=query ? !t(section.textContent!).toLowerCase().includes(query) : index!==active;}); navigation.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-current',String(i===active))); const wordSection = sections.find(section => (section.querySelector('legend')?.textContent ?? '').includes('Word')); if(wordSection && !wordSection.hidden) void detectPandoc(); form.scrollTop=0;};
   sections.forEach((section,index)=>{const b=document.createElement('button'); b.type='button'; b.textContent=section.querySelector('legend')!.textContent; b.onclick=()=>{active=index;search.querySelector('input')!.value='';filterSettings();};navigation.append(b);});
   sections.forEach(section=>{const legend=section.querySelector('legend')!; section.setAttribute('aria-label',legend.textContent!);});
   for(const label of form.querySelectorAll('.settings-grid label')) { const text=label.firstChild!; const strong=document.createElement('strong'); strong.textContent=text.textContent; text.replaceWith(strong); }
@@ -182,8 +233,9 @@ export function setupPreferences(options: Options) {
   const fitSettingsWindow = () => {
     if (!document.body.dataset.settingsWindow || !dialog.open) return;
     const scale = uiScale();
-    const width = Math.min(960, (innerWidth - 24) / scale);
-    const height = Math.min(720, (innerHeight - 24) / scale);
+    // 独立设置窗口：铺满窗口可用区域，避免放大后内容固定在 960×720 留下大片空白。
+    const width = (innerWidth - 24) / scale;
+    const height = (innerHeight - 24) / scale;
     dialog.style.width = `${width}px`;
     dialog.style.height = `${height}px`;
     const rect = dialog.getBoundingClientRect();
@@ -193,6 +245,8 @@ export function setupPreferences(options: Options) {
   window.addEventListener('mdre:settings-applied', fitSettingsWindow);
   window.addEventListener('resize', fitSettingsWindow);
   let pendingDraft: PreferencesDraft | null = null;
+  let shortcutProfile: 'markdown' | 'tex' | 'html' | 'code' = 'markdown';
+  let shortcutDraft: Record<string, string> = {};
   const openDialog = async () => {
     if (options.openSettings && !document.body.dataset.settingsWindow) { options.openSettings(); return; }
     if (isTauri() && !document.body.dataset.settingsWindow) { void invoke('open_settings_window').catch(reason => { error.textContent = String(reason); options.open(dialog); }); return; }
@@ -202,27 +256,53 @@ export function setupPreferences(options: Options) {
     for (const [name, mono] of [['font_body', false], ['font_mono', true]] as const) {
       fillFontSelect(field(name) as HTMLSelectElement, mono, String(current[name]));
     }
-    for (const name of ['language', 'reading_align', 'pandoc_path', 'word_reference', 'font_unit', 'sidebar_visible', 'toolbar_visible', 'theme', 'motion', 'code_theme', 'default_mode', 'show_source', 'font_body', 'font_mono', 'font_size', 'line_height', 'split', 'backup_count', 'paper_enabled', 'paper_layout', 'paper_align', 'image_layout', 'sidebar_width', 'file_list_ratio', 'outline_collapsed', 'ui_scale'] as const) field(name).value = String(current[name]);
+    for (const name of ['language', 'reading_align', 'pandoc_path', 'word_reference', 'font_unit', 'sidebar_visible', 'toolbar_visible', 'theme', 'motion', 'code_theme', 'default_mode', 'show_source', 'font_body', 'font_mono', 'font_size', 'line_height', 'split', 'split_tex', 'split_html', 'backup_count', 'paper_enabled', 'paper_layout', 'paper_align', 'image_layout', 'sidebar_width', 'file_list_ratio', 'outline_collapsed', 'ui_scale', 'tex_output_dir', 'tex_engine', 'tex_shell_escape', 'ai_enabled', 'ai_permission_mode', 'ai_approval', 'ai_dsh_path', 'ai_dsh_home', 'ai_model', 'ai_reasoning', 'ai_keep_tex_panels', 'ai_panel_visible', 'ai_panel_width', 'ai_confirm_danger'] as const) field(name).value = String(current[name]);
+  const initialModel = field('ai_model') as HTMLSelectElement;
+  const initialSavedModel = migrateSavedAiModel(current.ai_model).value;
+  if (initialSavedModel !== initialModel.value) initialModel.value = initialSavedModel;
+  if (initialModel && initialModel.value && ![...initialModel.options].some(option => option.value === initialModel.value)) initialModel.append(new Option(initialModel.value, initialModel.value));
+    const aiEnabledField = field('ai_enabled') as HTMLSelectElement;
+    const aiPanelVisibleField = field('ai_panel_visible') as HTMLSelectElement;
+    const syncAiDependency = () => { aiPanelVisibleField.disabled = aiEnabledField.value !== 'true'; };
+    if (!aiEnabledField.dataset.dependencyBound) {
+      aiEnabledField.dataset.dependencyBound = '1';
+      aiEnabledField.addEventListener('change', syncAiDependency);
+    }
+    syncAiDependency();
+    const savedModelForSelect = initialSavedModel;
+    const modelSelectField = field('ai_model') as HTMLSelectElement;
+    if (savedModelForSelect && !Array.from(modelSelectField.options).some(option => option.value === savedModelForSelect)) modelSelectField.add(new Option(savedModelForSelect, savedModelForSelect));
+    modelSelectField.value = savedModelForSelect || '';
     manualPandoc = current.pandoc_path; detected = false; pandocGeneration++;
     filterSettings();
     fontUnit = current.font_unit; sizeBounds(); paintPreview();
     if (pendingDraft) { const draft = pendingDraft; pendingDraft = null; applyDraftValues(draft); }
     error.textContent = '';
     dialog.querySelector('#settings-tool-status')!.textContent = '';
-    dialog.querySelector('#settings-shortcuts')!.replaceChildren(...shortcutCommands.map(command => {
-      const row = document.createElement('label'); row.className = 'shortcut-row'; row.append(command.label);
-      const input = document.createElement('input'); input.dataset.shortcut = command.id; input.value = current.shortcuts[command.id] ?? command.fallback;
-      input.setAttribute('aria-label', `${command.label} 快捷键`); input.maxLength = 40;
-      input.onkeydown = event => {
-        if (event.isComposing || event.key === 'Tab') return;
-        event.preventDefault(); event.stopPropagation();
-        if (event.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return; }
-        if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
-        input.value = [...(event.ctrlKey ? ['Ctrl'] : []), ...(event.shiftKey ? ['Shift'] : []), ...(event.altKey ? ['Alt'] : []), ...(event.metaKey ? ['Meta'] : []), event.key.length === 1 ? event.key.toUpperCase() : event.key].join('+');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-      };
-      row.append(input); return row;
-    }));
+    shortcutDraft = { ...current.shortcuts };
+    const profileSelect = dialog.querySelector<HTMLSelectElement>('#settings-shortcut-profile')!;
+    profileSelect.value = shortcutProfile;
+    const renderShortcutRows = () => {
+      const keyOf = (id: string) => shortcutProfile === 'markdown' ? id : `${shortcutProfile}:${id}`;
+      dialog.querySelector('#settings-shortcuts')!.replaceChildren(...shortcutCommands.map(command => {
+        const key = keyOf(command.id);
+        const row = document.createElement('label'); row.className = 'shortcut-row'; row.append(`${command.label}${shortcutProfile === 'markdown' ? '' : ` · ${shortcutProfile}`}`);
+        const input = document.createElement('input'); input.dataset.shortcut = command.id; input.dataset.profile = shortcutProfile; input.value = shortcutDraft[key] ?? command.fallback;
+        input.setAttribute('aria-label', `${command.label} 快捷键`); input.maxLength = 40;
+        input.onkeydown = event => {
+          if (event.isComposing || event.key === 'Tab') return;
+          event.preventDefault(); event.stopPropagation();
+          if (event.key === 'Escape') { input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true })); return; }
+          if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+          input.value = [...(event.ctrlKey ? ['Ctrl'] : []), ...(event.shiftKey ? ['Shift'] : []), ...(event.altKey ? ['Alt'] : []), ...(event.metaKey ? ['Meta'] : []), event.key.length === 1 ? event.key.toUpperCase() : event.key].join('+');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        input.oninput = () => { if (!input.value || input.value === command.fallback) delete shortcutDraft[key]; else shortcutDraft[key] = input.value; };
+        row.append(input); return row;
+      }));
+    };
+    profileSelect.onchange = () => { shortcutProfile = profileSelect.value as typeof shortcutProfile; renderShortcutRows(); };
+    renderShortcutRows();
     options.open(dialog); applyDialogBounds(dialog); fitSettingsWindow();
     void updateRememberedBounds().then(() => { if (dialog.open) applyDialogBounds(dialog); });
     loadFontsIntoDialog();
@@ -244,12 +324,20 @@ export function setupPreferences(options: Options) {
       theme: field('theme').value as Settings['theme'], motion: field('motion').value as Settings['motion'], code_theme: field('code_theme').value as Settings['code_theme'], default_mode: field('default_mode').value as Settings['default_mode'], font_body: field('font_body').value, font_mono: field('font_mono').value,
       ui_scale: normalizeUiScale(Number(field('ui_scale').value)),
       paper_enabled: field('paper_enabled').value === 'true', paper_layout: field('paper_layout').value as Settings['paper_layout'], paper_align: field('paper_align').value as Settings['paper_align'], image_layout: field('image_layout').value as Settings['image_layout'], sidebar_width: Number(field('sidebar_width').value), file_list_ratio: Number(field('file_list_ratio').value), outline_collapsed: field('outline_collapsed').value === 'true',
-      show_source: field('show_source').value === 'true', font_size: Number(field('font_size').value), line_height: Number(field('line_height').value), split: Number(field('split').value), backup_count: Number(field('backup_count').value), shortcuts: {},
+      show_source: field('show_source').value === 'true', font_size: Number(field('font_size').value), line_height: Number(field('line_height').value), split: Number(field('split').value), split_tex: Number(field('split_tex').value), split_html: Number(field('split_html').value), backup_count: Number(field('backup_count').value), shortcuts: { ...shortcutDraft },
+      tex_output_dir: field('tex_output_dir').value.trim(), tex_engine: field('tex_engine').value as Settings['tex_engine'], tex_shell_escape: field('tex_shell_escape').value === 'true',
+      ai_enabled: field('ai_enabled').value === 'true',
+      ai_permission_mode: field('ai_permission_mode').value as Settings['ai_permission_mode'],
+      ai_approval: field('ai_approval').value as Settings['ai_approval'],
+      ai_dsh_path: field('ai_dsh_path').value.trim().replace(/^"|"$/g, ''),
+      ai_dsh_home: field('ai_dsh_home').value.trim().replace(/^"|"$/g, ''),
+      ai_model: field('ai_model').value.trim(),
+      ai_reasoning: field('ai_reasoning').value,
+      ai_keep_tex_panels: field('ai_keep_tex_panels').value === 'true',
+      ai_panel_visible: field('ai_panel_visible').value === 'true',
+      ai_panel_width: Math.max(360, Math.min(640, Number(field('ai_panel_width').value) || 480)),
+      ai_confirm_danger: field('ai_confirm_danger').value as Settings['ai_confirm_danger'],
     };
-    for (const input of dialog.querySelectorAll<HTMLInputElement>('[data-shortcut]')) {
-      const command = shortcutCommands.find(command => command.id === input.dataset.shortcut)!;
-      if (input.value && input.value !== command.fallback) patch.shortcuts![command.id] = input.value;
-    }
     const last = settings().last_view;
     if (last) patch.last_view = { ...last,
       paper: patch.paper_enabled!,
@@ -262,8 +350,16 @@ export function setupPreferences(options: Options) {
   let saving = false, applyTimer: ReturnType<typeof setTimeout> | undefined;
   const applyNow = async (): Promise<boolean> => {
     if (saving) { clearTimeout(applyTimer); applyTimer = setTimeout(() => void applyNow(), 180); return false; }
-    const invalid = dialog.querySelector<HTMLInputElement>(':invalid');
-    if (invalid) { error.textContent = '有无效设置未保存，请修正后继续。'; return false; }
+    // fieldset 会因后代无效而匹配 :invalid，只检查真正可编辑的控件；面板拖动宽度等保存值为整数而非步进10的倍数。
+    let invalid = dialog.querySelector<HTMLInputElement>('input:invalid, select:invalid, textarea:invalid');
+    // v0.3.3：AI 面板可能切换到设置页尚未渲染的模型值；为 select 补当前值，避免误报无效设置。
+    if (invalid instanceof HTMLSelectElement && invalid.value) invalid.append(new Option(invalid.value, invalid.value));
+    invalid = dialog.querySelector<HTMLInputElement>('input:invalid, select:invalid, textarea:invalid');
+    if (invalid) {
+      error.textContent = '有无效设置未保存，请修正后继续。';
+      appLog('warn', 'settings validation failed', JSON.stringify({ name: invalid.name, tag: invalid.tagName, type: invalid.type, value: invalid.value, min: invalid.min, max: invalid.max, step: invalid.step, message: invalid.validationMessage }));
+      return false;
+    }
     error.textContent = '';
     saving = true;
     try {
@@ -274,6 +370,7 @@ export function setupPreferences(options: Options) {
       return true;
     } catch (reason) {
       error.textContent = reason instanceof Error ? reason.message : String(reason);
+      appLog('error', 'settings save failed', error.textContent);
       return false;
     } finally { saving = false; }
   };
@@ -306,6 +403,53 @@ export function setupPreferences(options: Options) {
     dialog.querySelector<HTMLButtonElement>('#'+id)!.onclick = async () => { try { const picked = await invoke<string|null>('pick_word',{kind}); if (picked) { field(name).value = picked; if (name === 'pandoc_path') { manualPandoc = picked; void detectPandoc(true); } scheduleApply(true); } } catch (reason) { dialog.querySelector('#pandoc-status')!.textContent = String(reason); } };
   }
   dialog.querySelector<HTMLButtonElement>('#pandoc-detect')!.onclick = () => { void detectPandoc(true); };
+  dialog.querySelector<HTMLButtonElement>('#tex-output-browse')!.onclick = async () => {
+    try {
+      const picked = await invoke<string | null>('pick_tex_output_directory');
+      if (picked) { field('tex_output_dir').value = picked; scheduleApply(true); }
+    } catch (reason) { error.textContent = reason instanceof Error ? reason.message : String(reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#tex-output-clear')!.onclick = () => { field('tex_output_dir').value = ''; scheduleApply(true); void refreshTexEffective(); };
+  const texEffective = dialog.querySelector<HTMLElement>('#tex-output-effective')!;
+  const texChain = dialog.querySelector<HTMLElement>('#tex-toolchain')!;
+  const refreshTexEffective = async () => {
+    if (!isTauri()) return;
+    try {
+      const resolved = await invoke<string>('tex_export_dir', { requested: field('tex_output_dir').value.trim() || null });
+      texEffective.textContent = `当前实际输出目录：${resolved}`;
+      texEffective.title = resolved;
+      (field('tex_output_dir') as HTMLInputElement).placeholder = resolved;
+    } catch (reason) { texEffective.textContent = String(reason); }
+  };
+  const detectTexchain = async (announce = false) => {
+    if (!isTauri()) return;
+    texChain.textContent = '正在检查本机 TeX 编译器…';
+    try {
+      const info = await invoke<{ engine: string; path: string; version: string; latexmk?: string | null; texlive_root?: string | null; tools?: string[] }>('detect_tex');
+      const table = document.createElement('table'); table.className = 'settings-info-table';
+      const body = document.createElement('tbody');
+      for (const [label, value] of [
+        ['引擎', info.engine], ['路径', info.path], ['版本', (info.version || '').split('\n')[0]],
+        ['latexmk 路径', info.latexmk || '未找到'], ['TeX Live 根目录', info.texlive_root || '未找到'],
+        ['工具', (info.tools || []).join('、') || '未找到'],
+      ]) {
+        const row = document.createElement('tr'); const head = document.createElement('th'); head.scope = 'row'; head.textContent = label;
+        const cell = document.createElement('td'); cell.textContent = value; row.append(head, cell); body.append(row);
+      }
+      table.append(body); texChain.replaceChildren(table);
+      texChain.dataset.state = 'ok';
+      if (announce) texChain.title = '本机 TeX 编译器可用。';
+    } catch (reason) {
+      texChain.dataset.state = 'error';
+      texChain.textContent = `未检测到本机 TeX。请安装 TeX Live、MiKTeX 或 TinyTeX 后再试。\n${String(reason)}`;
+    }
+  };
+  dialog.querySelector<HTMLButtonElement>('#tex-detect')!.onclick = () => { void detectTexchain(true); };
+  for (const button of Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-tex-url]'))) {
+    button.onclick = () => { const url = button.dataset.texUrl!; if (isTauri()) void invoke('open_external', { url }).catch(reason => { error.textContent = String(reason); }); else window.open(url, '_blank', 'noopener'); };
+  }
+  field('tex_output_dir').addEventListener('change', () => { void refreshTexEffective(); });
+  void refreshTexEffective(); void detectTexchain();
   for (const [id, command] of [['settings-directory', 'open_settings_directory'], ['settings-association', 'register_file_association']]) {
     const button = dialog.querySelector<HTMLButtonElement>(`#${id}`)!;
     button.onclick = async () => {
@@ -320,6 +464,202 @@ export function setupPreferences(options: Options) {
       finally { button.disabled = false; }
     };
   }
+  // ---------- v0.3.2：AI 诊断与期刊模板 ----------
+  type AiDiagnosticsResult = {
+    dsh_path: string | null; dsh_version: string | null; dsh_home: string | null; dsh_home_source: string;
+    desktop_install: string | null; acp_available: boolean; acp_detail: string; protocol_version: number | null;
+    path_env: string | null; sessions: number | null;
+    credentials: { env_key: boolean; stored_key: boolean; base_url: string | null; source: string };
+    model_options: Array<{ label?: string; model?: string; provider?: string; value?: string; name?: string; group?: string; group_name?: string }>;
+    reasoning_options?: Array<{ value?: string; name?: string }>;
+    error: string | null; checked_at: string;
+  };
+  type AiTemplateRow = { name: string; entry: string; scope: string; files: number; bytes: number; manifest: boolean; publisher?: string; version?: string };
+  const aiStatus = dialog.querySelector<HTMLElement>('#ai-diagnostics')!;
+  const aiTemplateList = dialog.querySelector<HTMLElement>('#ai-template-list')!;
+  const aiTemplateStatus = dialog.querySelector<HTMLElement>('#ai-template-status')!;
+  let lastAiDiagnostics: AiDiagnosticsResult | null = null;
+  let aiTemplates: AiTemplateRow[] = [];
+  let templateDetailOpen = '';
+  const aiRow = (label: string, value: string, state: 'ok' | 'error' | 'muted' = 'muted') => {
+    const row = document.createElement('tr');
+    const name = document.createElement('th'); name.scope = 'row'; name.textContent = label;
+    const cell = document.createElement('td'); const text = document.createElement('span'); text.textContent = value; text.dataset.state = state; text.title = value; cell.append(text);
+    row.append(name, cell); return row;
+  };
+  const renderAiDiagnostics = (diag: AiDiagnosticsResult) => {
+    const modelSelect = field('ai_model') as HTMLSelectElement;
+    const migrated = migrateSavedAiModel(settings().ai_model);
+    const savedModel = migrated.value;
+    const seen = new Set<string>();
+    const choices = modelChoicesFromDiagnostics(diag.model_options);
+    const modelOptions: Array<[string, string]> = [['', 'DeepSeek-V4.1-Flash（默认）']];
+    for (const choice of choices) {
+      if (seen.has(choice.value)) continue;
+      seen.add(choice.value);
+      modelOptions.push([choice.value, choice.label]);
+    }
+    if (savedModel && !seen.has(savedModel)) modelOptions.push([savedModel, savedModel + '（当前保存值）']);
+    modelSelect.replaceChildren(...modelOptions.map(([value, label]) => new Option(label, value)));
+    modelSelect.value = savedModel || '';
+    aiStatus.replaceChildren();
+    aiStatus.dataset.state = diag.error ? 'error' : 'ok';
+    const table = document.createElement('table'); table.className = 'ai-diag-table';
+    const head = document.createElement('thead'); const headRow = document.createElement('tr');
+    for (const text of ['项目', '状态']) { const th = document.createElement('th'); th.textContent = text; headRow.append(th); }
+    head.append(headRow);
+    const body = document.createElement('tbody');
+    body.append(
+      aiRow('dsh 路径', diag.dsh_path ?? '未检测到', diag.dsh_path ? 'ok' : 'error'),
+      aiRow('版本', diag.dsh_version ?? '未知', diag.dsh_version ? 'ok' : 'error'),
+      aiRow('DSH_HOME', (diag.dsh_home ?? '未找到') + '（' + (diag.dsh_home_source === 'env' ? '环境变量' : diag.dsh_home_source === 'manual' ? '手动' : diag.dsh_home_source === 'default' ? '默认 ~/.dsh' : '缺失') + '）', diag.dsh_home ? 'ok' : 'error'),
+      aiRow('ACP', diag.acp_available ? '可用（protocolVersion ' + (diag.protocol_version ?? 1) + '）' : (diag.acp_detail || '不可用'), diag.acp_available ? 'ok' : 'error'),
+      aiRow('API Key', diag.credentials?.stored_key || diag.credentials?.env_key ? (diag.credentials.stored_key ? '已在 dsh 配置中保存' : '来自环境变量') : '未发现（请在 dsh 中配置）', diag.credentials?.stored_key || diag.credentials?.env_key ? 'ok' : 'error'),
+      aiRow('BASE_URL', diag.credentials?.base_url ?? '默认', 'muted'),
+      aiRow('模型', choices.length ? choices.map(choice => choice.label).join('、') : '未能读取（可先在 dsh 中登录）', choices.length ? 'ok' : 'muted'),
+      aiRow('DSH Desktop', diag.desktop_install ?? '未发现', 'muted'),
+    );
+    if (diag.error) body.append(aiRow('最近错误', diag.error, 'error'));
+    table.append(head, body);
+    const help = document.createElement('p'); help.className = 'dialog-hint';
+    help.textContent = 'ACP 面板需要 DSH Desktop 自带的 dsh 可执行文件、DSH_HOME（配置/凭据/会话）、ACP 可用、API Key 与模型路由。PATH 只用于查找，不是必需项；web 端 dsh 不会被自动采用。';
+    aiStatus.append(table, help);
+  };
+  let detectingAi = false;
+  const detectAi = async () => {
+    if (detectingAi || !isTauri()) return;
+    detectingAi = true; aiStatus.textContent = '正在检测 dsh…';
+    try {
+      const diag = await invoke<AiDiagnosticsResult>('ai_detect', { dshPath: field('ai_dsh_path').value.trim() || null });
+      lastAiDiagnostics = diag;
+      renderAiDiagnostics(diag);
+      if (!field('ai_dsh_path').value.trim() && diag.dsh_path) (field('ai_dsh_path') as HTMLInputElement).placeholder = diag.dsh_path;
+      // 面板与工作台共用的独立工作目录：只显示 MarkFlow 建立的会话。
+      try {
+        const aiHome = await invoke<string>('ai_markflow_home', { dshHome: diag.dsh_home });
+        aiStatus.querySelector('tbody')?.append(aiRow('AI 工作区', aiHome, 'ok'));
+      } catch { /* 无法创建时由 dsh 检测错误提示 */ }
+    } catch (reason) {
+      aiStatus.textContent = reason instanceof Error ? reason.message : String(reason);
+      aiStatus.dataset.state = 'error';
+    } finally { detectingAi = false; }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-dsh-browse')!.onclick = async () => {
+    try {
+      const picked = await invoke<string | null>('ai_pick_dsh');
+      if (!picked) return;
+      field('ai_dsh_path').value = picked;
+      scheduleApply(true);
+      await detectAi();
+    } catch (reason) { aiStatus.textContent = String(reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-dsh-home-browse')!.onclick = async () => {
+    try {
+      const picked = await invoke<string | null>('pick_folder');
+      if (!picked) return;
+      field('ai_dsh_home').value = picked;
+      scheduleApply(true);
+      await detectAi();
+    } catch (reason) { aiStatus.textContent = String(reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-dsh-home-clear')!.onclick = () => { field('ai_dsh_home').value = ''; scheduleApply(true); void detectAi(); };
+  dialog.querySelector<HTMLButtonElement>('#ai-dsh-detect')!.onclick = () => { void detectAi(); };
+  dialog.querySelector<HTMLButtonElement>('#ai-open-config')!.onclick = async () => {
+    const path = lastAiDiagnostics?.dsh_home || field('ai_dsh_home').value.trim();
+    if (!path) { aiStatus.textContent = '未找到 DSH_HOME，请先检测或手动填写。'; return; }
+    try { await invoke('ai_open_config_dir', { path }); } catch (reason) { aiStatus.textContent = String(reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-env-open')!.onclick = () => { void invoke('open_aux_window', { kind: 'environment' }).catch(error => { error.textContent = String(error); }); };
+  dialog.querySelector<HTMLButtonElement>('#ai-copy-diagnostics')!.onclick = async () => {
+    if (!lastAiDiagnostics) { await detectAi(); }
+    if (!lastAiDiagnostics) return;
+    const text = JSON.stringify({ diagnostics: lastAiDiagnostics, env: { DSH_HOME: field('ai_dsh_home').value.trim(), dsh_path: field('ai_dsh_path').value.trim() } }, null, 2);
+    try { await navigator.clipboard.writeText(text); aiStatus.dataset.state = 'ok'; aiTemplateStatus.textContent = '诊断信息已复制。'; } catch { aiTemplateStatus.textContent = '复制失败，请重试。'; }
+  };
+  const renderTemplateRows = () => {
+    aiTemplateList.replaceChildren();
+    if (!aiTemplates.length) {
+      const empty = document.createElement('p'); empty.className = 'dialog-hint'; empty.textContent = '尚未导入期刊模板。可导入 ZIP，或点击“获取模板…”打开模板仓库。';
+      aiTemplateList.append(empty); return;
+    }
+    const heading = document.createElement('div'); heading.className = 'ai-template-head';
+    for (const text of ['模板', '类型', '入口', '文件', '操作']) { const cell = document.createElement('span'); cell.textContent = text; heading.append(cell); }
+    aiTemplateList.append(heading);
+    for (const template of aiTemplates) {
+      const row = document.createElement('div'); row.className = 'ai-template-row'; row.setAttribute('role', 'listitem');
+      const main = document.createElement('button'); main.type = 'button'; main.className = 'ai-template-main';
+      const name = document.createElement('strong'); name.textContent = template.name;
+      const scope = document.createElement('span'); scope.textContent = template.scope === 'journal-specific' ? '期刊专用' : '通用';
+      const entry = document.createElement('span'); entry.textContent = template.entry;
+      const files = document.createElement('span'); files.textContent = `${template.files} 个`;
+      main.append(name, scope, entry, files);
+      main.onclick = () => { templateDetailOpen = templateDetailOpen === template.name ? '' : template.name; renderTemplateRows(); };
+      const open = document.createElement('button'); open.type = 'button'; open.textContent = '打开文件夹';
+      open.onclick = () => { void invoke('ai_template_open_folder', { name: template.name }).catch(reason => { aiTemplateStatus.textContent = String(reason); }); };
+      const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除';
+      remove.onclick = async () => {
+        if (!window.confirm(`删除模板“${template.name}”？这会删除模板目录下的全部文件。`)) return;
+        try { await invoke('ai_template_delete', { name: template.name }); await loadTemplateRows(); aiTemplateStatus.textContent = `已删除模板：${template.name}`; }
+        catch (reason) { aiTemplateStatus.textContent = String(reason); }
+      };
+      const actions = document.createElement('div'); actions.className = 'ai-template-actions'; actions.append(open, remove);
+      row.append(main, actions);
+      aiTemplateList.append(row);
+      if (templateDetailOpen === template.name) {
+        const detail = document.createElement('div'); detail.className = 'ai-template-files'; detail.textContent = '正在读取文件…';
+        aiTemplateList.append(detail);
+        void invoke<Array<{ name: string; relativePath: string; size: number; kind: string }>>('ai_template_files', { name: template.name }).then(files => {
+          detail.replaceChildren(...files.map(file => {
+            const item = document.createElement('button'); item.type = 'button'; item.className = 'ai-template-file';
+            item.textContent = `${file.relativePath}（${Math.max(1, Math.round(file.size / 1024))} KB）`;
+            item.title = `双击用现有查看器打开：${file.relativePath}`;
+            // 双击由主窗口打开完整路径；路径在设置页按模板根目录拼接。
+            item.ondblclick = async () => {
+              try {
+                const root = await invoke<{ root: string }>('ai_template_root');
+                await invoke('ai_open_in_main', { path: `${root.root}\\${template.name}\\${file.relativePath}` });
+              } catch (reason) { aiTemplateStatus.textContent = String(reason); }
+            };
+            return item;
+          }));
+        }).catch(reason => { detail.textContent = String(reason); });
+      }
+    }
+  };
+  const loadTemplateRows = async () => {
+    try {
+      aiTemplates = await invoke<AiTemplateRow[]>('ai_template_list');
+      renderTemplateRows();
+    } catch (reason) { aiTemplateStatus.textContent = reason instanceof Error ? reason.message : String(reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-template-import')!.onclick = async () => {
+    try {
+      const picked = await invoke<string | null>('ai_pick_zip');
+      if (!picked) return;
+      aiTemplateStatus.textContent = '正在校验并导入模板…';
+      try {
+        const template = await invoke<AiTemplateRow>('ai_template_import', { zipPath: picked, overwrite: false });
+        aiTemplateStatus.textContent = `已导入模板：${template.name}`;
+      } catch (reason) {
+        const message = reason instanceof Error ? reason.message : String(reason);
+        if (!message.startsWith('EXISTS:')) throw new Error(message);
+        const name = message.slice('EXISTS:'.length).trim();
+        if (!window.confirm(`模板“${name}”已存在，是否覆盖？`)) { aiTemplateStatus.textContent = '已取消导入。'; return; }
+        const template = await invoke<AiTemplateRow>('ai_template_import', { zipPath: picked, overwrite: true });
+        aiTemplateStatus.textContent = `已覆盖模板：${template.name}`;
+      }
+      await loadTemplateRows();
+    } catch (reason) { aiTemplateStatus.textContent = String(reason instanceof Error ? reason.message : reason); }
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-template-folder')!.onclick = () => {
+    void invoke('ai_template_open_folder', { name: null }).catch(reason => { aiTemplateStatus.textContent = String(reason); });
+  };
+  dialog.querySelector<HTMLButtonElement>('#ai-template-get')!.onclick = () => {
+    const url = 'https://github.com/LaizhuangJi0601/Journal-LaTeX-Template';
+    if (isTauri()) void invoke('open_external', { url }).catch(reason => { aiTemplateStatus.textContent = String(reason); });
+    else window.open(url, '_blank', 'noopener');
+  };
+  if (isTauri()) { void detectAi(); void loadTemplateRows(); }
   setupHelp({documents,references,open:options.open,close:options.close,external:async url=>{
     if(!isTauri())throw new Error('请在桌面应用中打开外部链接。');
     await invoke('open_external',{url});

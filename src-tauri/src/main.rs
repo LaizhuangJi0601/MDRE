@@ -10,6 +10,11 @@ mod preferences;
 mod i18n;
 mod updater;
 mod pdf_file;
+mod tex;
+mod folder;
+mod media;
+mod ppt;
+mod ai;
 
 use std::{path::PathBuf, sync::{Arc, Mutex}, time::{Duration, SystemTime, UNIX_EPOCH}};
 use serde::Serialize;
@@ -57,7 +62,7 @@ async fn export_pdf(app: tauri::AppHandle, window: tauri::WebviewWindow, html: S
       }}, {{once:true}});
     "#);
     let export = WebviewWindowBuilder::new(&app, format!("export-{nonce}"), WebviewUrl::External("about:blank".parse().unwrap()))
-        .title("MDRE PDF 快照").visible(false).inner_size(680.0, 1000.0)
+        .title("MarkFlow AW PDF 快照").visible(false).inner_size(680.0, 1000.0)
         .initialization_script(&init).build().map_err(|e| e.to_string())?;
     let (sender, receiver) = oneshot::channel::<Result<(), String>>();
     let completion = Arc::new(Mutex::new(Some(sender)));
@@ -157,6 +162,13 @@ fn push_open(state: &PendingOpen, path: String) {
 }
 
 fn main() {
+    // WebView2 用户数据目录默认在 C 盘缓存中；优先放到 EXE 同级的 MarkFlowAI，减少 C 盘占用。
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        if let Some(root) = ai::ai_root_from_exe() {
+            let directory = root.join("webview2");
+            if std::fs::create_dir_all(&directory).is_ok() { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &directory); }
+        }
+    }
     // 单实例：第二次启动（例如双击另一个 .md）把路径排队给已有窗口，而不是再开一个进程。
     let args: Vec<String> = std::env::args().collect();
     let launch = launch_path(&args);
@@ -172,21 +184,68 @@ fn main() {
             }
             let _ = tauri::Emitter::emit(app, "single-instance", LaunchPayload { args: argv });
         }))
+        .setup(|app| {
+            use tauri::Manager;
+            // v0.3.4：清理上次运行遗留的 Office 预览缓存（本次运行缓存在应用退出前始终保留）。
+            let _ = ppt::cleanup_stale_previews(app.handle());
+            // 本机 MCP 服务：供 dsh 查询应用状态与执行应用动作。启动失败不阻塞主应用。
+            match ai::mcp::start(app.handle().clone()) {
+                Ok(state) => { app.manage(state); }
+                Err(error) => eprintln!("MarkFlow MCP 服务启动失败（已忽略）：{error}"),
+            }
+            // 0.3.1：identifier 改为 com.markflow.aw 后，首次启动把旧目录的配置/会话/图片库复制到新目录。
+            // 只迁移白名单内容（不复制 tex-build/tex-preview 缓存），旧目录保留不删；失败不阻塞启动。
+            if std::env::var_os("MDRE_DATA_DIR").is_none() {
+                if let Ok(root) = app.path().app_data_dir() {
+                    let legacy_roots = std::env::var_os("APPDATA")
+                        .map(|appdata| persistence::legacy_app_data_roots(&PathBuf::from(appdata)))
+                        .unwrap_or_default();
+                    match persistence::migrate_legacy_app_data(&root, &legacy_roots) {
+                        Ok(copied) if !copied.is_empty() => eprintln!("MarkFlow AW 已从旧配置目录迁移 {} 项：{copied:?}", copied.len()),
+                        Ok(_) => (),
+                        Err(error) => eprintln!("MarkFlow AW 旧配置迁移失败（已忽略）：{error}"),
+                    }
+                }
+            }
+            if std::env::var_os("MDRE_DATA_DIR").is_none() {
+                match persistence::migrate_ai_storage(app.handle()) {
+                    Ok(copied) if !copied.is_empty() => eprintln!("MarkFlow AW 已把旧 images/recovery 复制到 MarkFlowAI：{copied:?}"),
+                    Ok(_) => (),
+                    Err(error) => eprintln!("MarkFlow AW AI 数据迁移失败（已忽略）：{error}"),
+                }
+            }
+            Ok(())
+        })
         .manage(persistence::Storage::default())
         .manage(pending)
         .manage(watch::Watches::default())
         .manage(preferences::SettingsExit::default())
+        .manage(ai::acp::AcpState::default())
         .invoke_handler(tauri::generate_handler![
             take_launch_path, app_version, request_update_check, update_status_to_main, preferences::open_settings_window, preferences::open_aux_window, preferences::prepare_settings_shutdown, preferences::settings_shutdown_result, fonts::list_system_fonts, word::detect_pandoc, word::word_convert, watch::watch_files, files::pick_word,
-            files::pick_images, files::clipboard_image_paths,
+files::pick_images, files::clipboard_image_paths, files::path_is_file,
             explorer::pick_folder, explorer::list_directory, explorer::create_document,
             export_pdf,
             persistence::write_recovery, persistence::read_recovery, persistence::discard_recovery, persistence::discard_recovery_dir, persistence::save_image, persistence::read_image,
-            files::read_text_file, files::write_text_file, files::rotate_backup, files::copy_resource, files::read_document_image, files::pick_file, files::pick_export, files::write_export, files::write_export_binary, files::read_binary,
+            files::read_text_file, files::write_text_file, files::rotate_backup, files::copy_resource, files::read_document_image, files::pick_file, files::pick_export, files::write_export, files::write_export_binary, files::save_xlsx_copy, files::read_binary,
             files::read_settings, files::write_settings, files::open_external, files::rename_document, files::reveal_document,
             files::register_file_association, files::file_association_status, files::settings_directory, files::open_settings_directory,
             updater::check_latest_release, updater::download_update, updater::restart_after_update, updater::cleanup_stale_update,
-            pdf_file::pdf_file_length, pdf_file::read_file_range
+            pdf_file::pdf_file_length, pdf_file::read_file_range,
+            ppt::ppt_to_pdf, ppt::office_cleanup_session, word::word_to_pdf,
+            tex::detect_tex, tex::compile_tex, tex::compile_tex_stream, tex::compile_tex_preview, tex::tex_export_dir, tex::list_tex_artifacts, tex::export_tex_artifacts, tex::discard_tex_artifacts, tex::tex_preview_info, tex::cleanup_tex_previews, tex::tex_document_info, tex::synctex_forward, tex::synctex_edit, tex::tex_word_count, tex::clean_tex_artifacts,
+            window_state::load_window_state, window_state::save_window_state,
+            folder::rename_entry, folder::create_entry, folder::delete_entry, folder::reveal_entry, folder::pick_tex_output_directory, media::read_media,
+            // v0.3.2：AI 助手（dsh 诊断 / ACP / 快照 / 会话 / 模板 / TeX 工程 / 独立工作台）。
+            ai::dsh::ai_detect, ai::dsh::ai_pick_dsh, ai::dsh::ai_open_config_dir, ai::dsh::ai_probe_credentials,
+            ai::acp::ai_acp_start, ai::acp::ai_acp_send, ai::acp::ai_acp_stop, ai::acp::ai_acp_status,
+            ai::context::ai_context_prepare, ai::context::ai_context_cleanup, ai::context::ai_open_in_main, ai::context::ai_pick_zip, ai::context::ai_search_files, ai::context::ai_prepare_knowledge, ai::write_app_log, ai::ai_call_log_path, ai::ai_call_log_append, ai::ai_call_log_read, ai::ai_call_log_clear,
+            ai::mcp::ai_mcp_info, ai::mcp::ai_mcp_publish_state, ai::mcp::ai_mcp_action_result,
+            ai::snapshot::ai_snapshot_create, ai::snapshot::ai_snapshot_diff, ai::snapshot::ai_snapshot_rollback, ai::snapshot::ai_snapshot_discard, ai::snapshot::ai_snapshot_list,
+            ai::session_store::ai_session_list, ai::session_store::ai_session_save, ai::session_store::ai_session_load, ai::session_store::ai_session_delete,
+            ai::template::ai_template_root, ai::template::ai_template_list, ai::template::ai_template_import, ai::template::ai_template_sync, ai::installer::ai_install_dependency, ai::template::ai_template_delete, ai::template::ai_template_files, ai::template::ai_template_detail, ai::template::ai_template_open_folder,
+            ai::tex_task::ai_tex_prepare,
+                    ai::home::ai_markflow_home
         ])
-        .run(tauri::generate_context!()).expect("MDRE 桌面应用启动失败");
+        .run(tauri::generate_context!()).expect("MarkFlow AW 桌面应用启动失败");
 }

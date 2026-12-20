@@ -32,12 +32,12 @@ Based on CommonMark. Escape a numbered sentence as `1\. text`; `1. text` starts 
 | `![description](assets/image.png)` | Image with alt text and a path or URL. |
 | `![description](assets/image.png "hint")` | Image with a tooltip. |
 | `<https://example.com>`; `<name@example.com>` | Automatic URL and email links. Bare URLs are not linked automatically (strict CommonMark compatibility); use an angle-bracket autolink or `[text](url)`. |
-| `[jump](#section-id)`; `[jump](#中文标题)`; `[jump](#sec-中文标题-1)` | Link to an internal target. Use an explicit heading ID, the heading text, or the anchor MDRE generates; case and URL-encoding differences are ignored. |
+| `[jump](#section-id)`; `[jump](#中文标题)`; `[jump](#sec-中文标题-1)` | Link to an internal target. Use an explicit heading ID, the heading text, or the anchor MarkFlow AW generates; case and URL-encoding differences are ignored. |
 | `[other](other.md)`; `[other](../docs/other.md#section)` | Link to a nearby Markdown document. Clicking in editing or reading mode opens the target in a new tab (the extension opens a new VS Code editor); an in-page anchor may follow. Relative `.md` links become placeholders in exported files. |
 | `\*`; `\#`; `\[`; `\\` | Escape punctuation with a backslash. |
 | `&amp;`; `&lt;`; `&gt;`; `&#169;` | HTML entities: ampersand, less-than, greater-than and copyright. |
 | `<br>` | HTML line break, including inside table cells. |
-| `<span>text</span>`; `<div>content</div>`; `<!-- comment -->` | Raw HTML and comments are standard Markdown. MDRE preserves source and renders supported HTML. Simple paired inline text is editable; scripts and event handlers do not execute. |
+| `<span>text</span>`; `<div>content</div>`; `<!-- comment -->` | Raw HTML and comments are standard Markdown. MarkFlow AW preserves source and renders supported HTML. Simple paired inline text is editable; scripts and event handlers do not execute. |
 
 ## Common extensions
 
@@ -66,7 +66,7 @@ These forms occur in GFM, Pandoc and other readers; support varies by applicatio
 
 Common diagram types are supported: flowchart/`graph`, sequence, class, state, Gantt, pie, ER, mindmap, timeline, user journey, quadrant, Git graph, XY chart, requirement, Sankey, C4, block and packet diagrams. Labels may contain Chinese, quotes, parentheses and `<br/>` line breaks; quote labels containing parentheses, `&` or other ambiguous symbols, for example `A["text"]`. Invalid syntax shows a readable hint such as "Syntax error near line N"; only that diagram is affected and it re-renders once the source is fixed. Diagrams render offline as images without loading external scripts.
 
-## MDRE extensions
+## MarkFlow AW extensions
 
 | Syntax | Meaning and notes |
 | --- | --- |
@@ -77,7 +77,7 @@ Common diagram types are supported: flowchart/`graph`, sequence, class, state, G
 | `<!-- mdre:table-widths: 25%,40%,35% -->` | Column widths after the table; blank lines may intervene. Invalid or mismatched widths fall back to automatic layout. |
 | `<table><tr><td colspan="2">text</td></tr></table>` | Merged cells use HTML rowspan/colspan; vertical and horizontal alignment use cell styles. |
 
-Color, background and size tags may nest and must close in reverse order. They cannot span lines. Invalid or unclosed markers remain literal text. Keep Markdown needed for other readers separate from MDRE-specific presentation.
+Color, background and size tags may nest and must close in reverse order. They cannot span lines. Invalid or unclosed markers remain literal text. Keep Markdown needed for other readers separate from MarkFlow AW-specific presentation.
 
 ## HTML support
 
@@ -105,7 +105,7 @@ Color, background and size tags may nest and must close in reverse order. They c
 | --- | --- | --- |
 | `<u>text</u>` | Underline | Written by the U toolbar action; combines with other formatting. |
 | `<mark style="background-color:#FFF2CC" title="comment">text</mark>` | Highlight and tooltip | Existing style, title and data-comments are retained. |
-| `<span style="color:#3e63dd;font-size:18px">text</span>` | Color and size | Existing HTML remains; toolbar actions use MDRE style tags. |
+| `<span style="color:#3e63dd;font-size:18px">text</span>` | Color and size | Existing HTML remains; toolbar actions use MarkFlow AW style tags. |
 | `<span style="display:block;text-align:right">text</span>` | Cell-content alignment | Directly editable; Markdown tables use delimiter alignment, HTML tables use cell styles. |
 | `id class style title lang dir` | General attributes | Allowed attributes and styles are preserved. |
 | `data-* aria-*` | Data and accessibility | Preserved without executing additional logic. |

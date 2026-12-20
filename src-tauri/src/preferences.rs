@@ -145,11 +145,15 @@ fn remember_bounds(window: &tauri::WebviewWindow, root: PathBuf, label: &'static
 #[tauri::command]
 pub async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
     wait_before_open("settings").await?;
-    if focus_existing(&app, "settings").await? { return Ok(()); }
+    if let Some(existing) = app.get_webview_window("settings") {
+        let is_env = existing.url().map(|url| url.as_str().contains("environment.html")).unwrap_or(false);
+        if is_env { let _ = existing.close(); tokio::time::sleep(std::time::Duration::from_millis(120)).await; }
+        else if focus_existing(&app, "settings").await? { return Ok(()); }
+    }
     let main = app.get_webview_window("main").ok_or("主窗口不存在")?;
     let root = crate::persistence::app_root(&app, &main)?;
     let window = WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings.html".into()))
-        .title(crate::i18n::text("MDRE 设置")).inner_size(960.0, 720.0).min_inner_size(SETTINGS_MIN_SIZE.0 as f64, SETTINGS_MIN_SIZE.1 as f64)
+        .title(crate::i18n::text("MarkFlow AW 设置")).inner_size(960.0, 720.0).min_inner_size(SETTINGS_MIN_SIZE.0 as f64, SETTINGS_MIN_SIZE.1 as f64)
         // 先隐藏，恢复记忆位置后再显示，避免窗口先在默认位置闪一下。
         .visible(false).build().map_err(|e| e.to_string())?;
     restore_bounds(&window, &root, "settings", SETTINGS_MIN_SIZE);
@@ -162,18 +166,33 @@ pub async fn open_settings_window(app: tauri::AppHandle) -> Result<(), String> {
 // 帮助、快捷键与检查更新沿用设置的轻量入口，系统提供标题栏、最小化、最大化与四边缩放。
 #[tauri::command]
 pub async fn open_aux_window(app: tauri::AppHandle, kind: String) -> Result<(), String> {
-    if !["help", "shortcuts", "update"].contains(&kind.as_str()) { return Err("Unknown window".into()); }
-    let label: &'static str = match kind.as_str() { "help" => "help", "update" => "update", _ => "shortcuts" };
+    if !["help", "shortcuts", "update", "environment"].contains(&kind.as_str()) { return Err("Unknown window".into()); }
+    let label: &'static str = match kind.as_str() { "help" => "help", "update" => "update", "environment" => "help", _ => "shortcuts" };
     wait_before_open(label).await?;
-    if focus_existing(&app, label).await? { return Ok(()); }
+    if kind == "environment" {
+        if let Some(existing) = app.get_webview_window("help") {
+            let is_env = existing.url().map(|url| url.as_str().contains("environment.html")).unwrap_or(false);
+            if is_env { let _ = existing.set_focus(); return Ok(()); }
+            let _ = existing.close();
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        }
+    } else if kind == "help" {
+        if let Some(existing) = app.get_webview_window("help") {
+            let is_env = existing.url().map(|url| url.as_str().contains("environment.html")).unwrap_or(false);
+            if !is_env && focus_existing(&app, "help").await? { return Ok(()); }
+            let _ = existing.close();
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        }
+    } else if focus_existing(&app, label).await? { return Ok(()); }
     let main=app.get_webview_window("main").ok_or("Main window unavailable")?;
     let language=crate::files::read_settings(app.clone(),main.clone()).map(|s|s.language).unwrap_or_default();
     let title=match (kind.as_str(),language.as_str()){
-        ("help","en")=>"MDRE Help",("shortcuts","en")=>"MDRE Keyboard Shortcuts",("update","en")=>"MDRE Check for Updates",
-        ("help",_)=>"MDRE 帮助",("shortcuts",_)=>"MDRE 快捷键设置",_=>"MDRE 检查更新"};
+        ("help","en")=>"MarkFlow AW Help",("shortcuts","en")=>"MarkFlow AW Keyboard Shortcuts",("update","en")=>"MarkFlow AW Check for Updates",("environment","en")=>"MarkFlow Environment Check",
+        ("help",_)=>"MarkFlow AW 帮助",("shortcuts",_)=>"MarkFlow AW 快捷键设置",("environment",_)=>"MarkFlow 环境检测",_=>"MarkFlow AW 检查更新"};
     let root=crate::persistence::app_root(&app,&main)?;
-    let (width, height) = if kind == "update" { (980.0, 760.0) } else { (1040.0, 760.0) };
-    let window=WebviewWindowBuilder::new(&app,&kind,WebviewUrl::App(format!("settings.html?view={kind}").into()))
+    let (width, height) = if kind == "update" { (980.0, 760.0) } else if kind == "environment" { (980.0, 800.0) } else { (1040.0, 760.0) };
+    let url = if kind == "environment" { "environment.html".to_string() } else { format!("settings.html?view={kind}") };
+    let window=WebviewWindowBuilder::new(&app,label,WebviewUrl::App(url.into()))
       .title(title).inner_size(width,height).min_inner_size(AUX_MIN_SIZE.0 as f64, AUX_MIN_SIZE.1 as f64)
       .visible(false).build().map_err(|e|e.to_string())?;
     restore_bounds(&window, &root, label, AUX_MIN_SIZE);

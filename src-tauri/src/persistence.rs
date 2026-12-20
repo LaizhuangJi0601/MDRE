@@ -57,6 +57,15 @@ fn root(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Result<PathBuf
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 pub fn app_root(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Result<PathBuf, String> { root(app, window) }
+
+// v0.3.2：图片副本与未保存文档恢复快照放在 EXE 同级 MarkFlowAI，避免占用 C 盘；
+// 设置/窗口状态仍留在应用数据目录。
+fn ai_data_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Some(directory) = std::env::var_os("MDRE_DATA_DIR") {
+        if !directory.is_empty() { return Ok(PathBuf::from(directory)); }
+    }
+    crate::ai::ai_root(app)
+}
 // 临时文件与目标在同一目录；刷新后原子替换，失败保留原记录并明确返回错误。
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -83,10 +92,10 @@ fn latest(directory: &Path) -> Result<Option<Snapshot>, String> {
     }
 }
 #[tauri::command]
-pub fn write_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<Storage>, snapshot: Snapshot) -> Result<Written, String> {
+pub fn write_recovery(app: tauri::AppHandle, _window: tauri::WebviewWindow, state: tauri::State<Storage>, snapshot: Snapshot) -> Result<Written, String> {
     let _serial = state.0.lock().map_err(|e| e.to_string())?;
     validate(&snapshot)?;
-    let root = root(&app, &window)?.join("recovery");
+    let root = ai_data_root(&app)?.join("recovery");
     let directory = root.join(fingerprint(&snapshot.id));
     if let Some(previous) = latest(&directory)? {
         if previous.id != snapshot.id { return Err("恢复记录 ID 冲突".into()); }
@@ -98,9 +107,9 @@ pub fn write_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow, state
     Ok(Written { root: directory.to_string_lossy().into_owned(), revision: snapshot.revision })
 }
 #[tauri::command]
-pub fn read_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<Storage>) -> Result<RecoveryRead, String> {
+pub fn read_recovery(app: tauri::AppHandle, _window: tauri::WebviewWindow, state: tauri::State<Storage>) -> Result<RecoveryRead, String> {
     let _serial = state.0.lock().map_err(|e| e.to_string())?;
-    let root = root(&app, &window)?.join("recovery");
+    let root = ai_data_root(&app)?.join("recovery");
     let mut result = RecoveryRead { root: root.to_string_lossy().into_owned(), snapshots: vec![], errors: vec![] };
     if root.exists() {
         for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
@@ -116,18 +125,18 @@ pub fn read_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow, state:
 }
 // E.1：只清理明确被用户放弃的临时文档记录。
 #[tauri::command]
-pub fn discard_recovery(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<Storage>, doc_id: String) -> Result<(), String> {
+pub fn discard_recovery(app: tauri::AppHandle, _window: tauri::WebviewWindow, state: tauri::State<Storage>, doc_id: String) -> Result<(), String> {
     let _serial = state.0.lock().map_err(|e| e.to_string())?;
     if doc_id.is_empty() { return Err("文档 ID 无效".into()); }
-    let directory = root(&app, &window)?.join("recovery").join(fingerprint(&doc_id));
+    let directory = ai_data_root(&app)?.join("recovery").join(fingerprint(&doc_id));
     if directory.exists() { fs::remove_dir_all(&directory).map_err(|e| e.to_string())?; }
     Ok(())
 }
 // 合并重复恢复快照时按目录删除：只允许删 recovery 根目录的直接子目录，避免误删其他路径。
 #[tauri::command]
-pub fn discard_recovery_dir(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<Storage>, directory: String) -> Result<(), String> {
+pub fn discard_recovery_dir(app: tauri::AppHandle, _window: tauri::WebviewWindow, state: tauri::State<Storage>, directory: String) -> Result<(), String> {
     let _serial = state.0.lock().map_err(|e| e.to_string())?;
-    let root = root(&app, &window)?.join("recovery");
+    let root = ai_data_root(&app)?.join("recovery");
     let target = PathBuf::from(&directory);
     let parent_ok = target.parent().map(|parent| parent == root).unwrap_or(false);
     if !parent_ok { return Err("拒绝删除 recovery 目录之外的路径".into()); }
@@ -191,14 +200,14 @@ fn date_stamp() -> String {
 }
 // D.1：无路径文档的图片归属恢复区 <docId>/assets；有路径文档写入同级 assets。
 #[tauri::command]
-pub fn save_image(app: tauri::AppHandle, window: tauri::WebviewWindow, state: tauri::State<Storage>, request: ImageRequest) -> Result<SavedImage, String> {
+pub fn save_image(app: tauri::AppHandle, _window: tauri::WebviewWindow, state: tauri::State<Storage>, request: ImageRequest) -> Result<SavedImage, String> {
     let _serial = state.0.lock().map_err(|e| e.to_string())?;
     if request.doc_id.is_empty() || request.doc_id.len() > 256 { return Err("文档 ID 无效".into()); }
     let extension = request.extension.to_ascii_lowercase();
     if image_type(&extension).is_none() { return Err(format!("不支持的图片扩展名：{extension}")) }
     let bytes = decode_base64(&request.base64)?;
     if bytes.len() > 20 * 1024 * 1024 { return Err("图片超过 20 MB，未写入".into()); }
-    let data_root = root(&app, &window)?;
+    let data_root = ai_data_root(&app)?;
     match store_image(&data_root.join("images"), &bytes, &extension, false) {
         Ok(saved) => Ok(saved),
         Err(primary) => {
@@ -234,6 +243,87 @@ pub fn read_image(window: tauri::WebviewWindow, resource_root: String, relative:
     let bytes = fs::read(&canonical).map_err(|e| e.to_string())?;
     let mime = image_type(canonical.extension().and_then(|s| s.to_str()).unwrap_or("")).ok_or("不支持的图片类型")?;
     Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+// 0.3.1：产品改名后 identifier 变化，app_data_dir 会变成新目录。首次启动时把旧目录里的
+// 配置/会话/图片库迁移过来；只复制白名单条目，不迁移 tex-build/tex-preview/WebView2 等缓存，
+// 旧目录原样保留（不删除）。
+pub const LEGACY_APP_IDS: [&str; 2] = ["local.mdre.prototype", "mdre"];
+const MIGRATION_FILES: [&str; 5] = ["settings.json", "session.json", "settings-window.json", "window-state.json", "mdre-document-v2.ico"];
+const MIGRATION_DIRECTORIES: [&str; 2] = ["images", "recovery"];
+
+// v0.3.2：把旧版应用数据目录中的 images/recovery 复制到 MarkFlowAI，旧文件保留以兼容旧文档引用。
+pub fn migrate_ai_storage(app: &tauri::AppHandle) -> Result<Vec<String>, String> {
+    if std::env::var_os("MDRE_DATA_DIR").is_some() { return Ok(Vec::new()); }
+    let appdata = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let target = crate::ai::ai_root(app)?;
+    let mut copied = Vec::new();
+    for name in ["images", "recovery"] {
+        let source = appdata.join(name);
+        let destination = target.join(name);
+        if !source.is_dir() || destination.exists() { continue; }
+        copy_directory(&source, &destination)?;
+        copied.push(name.to_string());
+    }
+    Ok(copied)
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(destination).map_err(|error| format!("创建目录失败：{error}"))?;
+    for entry in std::fs::read_dir(source).map_err(|error| format!("读取目录失败：{error}"))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let target = destination.join(entry.file_name());
+        if path.is_dir() { copy_directory(&path, &target)?; }
+        else if path.is_file() { std::fs::copy(&path, &target).map_err(|error| format!("复制 {} 失败：{error}", path.display()))?; }
+    }
+    Ok(())
+}
+
+pub fn legacy_app_data_roots(appdata: &Path) -> Vec<PathBuf> {
+    LEGACY_APP_IDS.iter().map(|identifier| appdata.join(identifier)).collect()
+}
+
+// 新目录已有 settings.json 视为已迁移；按顺序找第一个带 settings.json 的旧目录。
+pub fn migrate_legacy_app_data(new_root: &Path, legacy_roots: &[PathBuf]) -> Result<Vec<String>, String> {
+    if new_root.join("settings.json").exists() { return Ok(Vec::new()); }
+    let Some(legacy) = legacy_roots.iter().find(|root| root.join("settings.json").is_file()) else {
+        return Ok(Vec::new());
+    };
+    if legacy == new_root { return Ok(Vec::new()); }
+    fs::create_dir_all(new_root).map_err(|error| format!("无法创建新配置目录：{error}"))?;
+    let mut copied = Vec::new();
+    for name in MIGRATION_FILES {
+        let source = legacy.join(name);
+        if !source.is_file() { continue; }
+        let target = new_root.join(name);
+        if target.exists() { continue; }
+        fs::copy(&source, &target).map_err(|error| format!("复制 {name} 失败：{error}"))?;
+        copied.push((*name).to_string());
+    }
+    for name in MIGRATION_DIRECTORIES {
+        let source = legacy.join(name);
+        if !source.is_dir() { continue; }
+        copy_missing_tree(&source, &new_root.join(name), &mut copied)?;
+    }
+    Ok(copied)
+}
+
+// 递归复制但绝不覆盖新目录已有的文件（新目录内容优先）。
+fn copy_missing_tree(source: &Path, target: &Path, copied: &mut Vec<String>) -> Result<(), String> {
+    fs::create_dir_all(target).map_err(|error| format!("无法创建目录 {}：{error}", target.display()))?;
+    for entry in fs::read_dir(source).map_err(|error| format!("读取 {} 失败：{error}", source.display()))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        if path.is_dir() {
+            copy_missing_tree(&path, &destination, copied)?;
+        } else if path.is_file() && !destination.exists() {
+            fs::copy(&path, &destination).map_err(|error| format!("复制 {} 失败：{error}", path.display()))?;
+            copied.push(destination.to_string_lossy().into_owned());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -291,6 +381,76 @@ mod tests {
         atomic_write(&directory.join("00000000000000000003.json"), b"invalid").unwrap();
         assert!(latest(&directory).is_err());
         fs::remove_file(directory.join("00000000000000000003.json")).unwrap();
+    }
+    fn migration_dir(tag: &str) -> PathBuf {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../.tmp/rust-tests/migrate-{tag}"));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+    #[test]
+    fn legacy_config_migration_copies_config_and_user_data_only() {
+        let root = migration_dir("configs");
+        let old = root.join("local.mdre.prototype");
+        let new = root.join("com.markflow.aw");
+        for directory in ["images", "recovery/sub", "tex-build", "tex-preview", "Cache"] {
+            fs::create_dir_all(old.join(directory)).unwrap();
+        }
+        fs::write(old.join("settings.json"), b"{\"theme\":\"dark\"}").unwrap();
+        fs::write(old.join("window-state.json"), b"{}").unwrap();
+        fs::write(old.join("tex-build/x.aux"), b"cache").unwrap();
+        fs::write(old.join("tex-preview/y.pdf"), b"cache").unwrap();
+        fs::write(old.join("images/a.png"), b"img").unwrap();
+        fs::write(old.join("recovery/sub/r.json"), b"rec").unwrap();
+        let roots = legacy_app_data_roots(&root);
+        assert_eq!(roots[0], old);
+        let copied = migrate_legacy_app_data(&new, &roots).unwrap();
+        assert!(copied.contains(&"settings.json".to_string()));
+        assert_eq!(fs::read(new.join("settings.json")).unwrap(), b"{\"theme\":\"dark\"}");
+        assert!(new.join("window-state.json").is_file());
+        assert!(new.join("images/a.png").is_file());
+        assert!(new.join("recovery/sub/r.json").is_file());
+        assert!(!new.join("tex-build").exists());
+        assert!(!new.join("tex-preview").exists());
+        assert!(!new.join("Cache").exists());
+        // 旧目录原样保留，不删除。
+        assert!(old.join("settings.json").is_file() && old.join("tex-build/x.aux").is_file());
+        // 新目录已有 settings.json 时视为已迁移，不再复制。
+        assert!(migrate_legacy_app_data(&new, &roots).unwrap().is_empty());
+    }
+    #[test]
+    fn legacy_migration_falls_back_to_second_old_directory() {
+        let root = migration_dir("fallback");
+        let new = root.join("com.markflow.aw");
+        // 第一个旧目录不存在时不会创建任何东西。
+        assert!(migrate_legacy_app_data(&new, &legacy_app_data_roots(&root)).unwrap().is_empty());
+        assert!(!new.exists());
+        // 第二个旧目录 mdre 命中。
+        fs::create_dir_all(root.join("mdre")).unwrap();
+        fs::write(root.join("mdre").join("settings.json"), b"{}").unwrap();
+        let copied = migrate_legacy_app_data(&new, &legacy_app_data_roots(&root)).unwrap();
+        assert!(copied.contains(&"settings.json".to_string()));
+        assert!(new.join("settings.json").is_file());
+    }
+    // 手工实机验证（cargo test live_migration_from_real_legacy_appdata -- --ignored --nocapture）：
+    // 读取本机真实的旧 %APPDATA%\local.mdre.prototype 做一次演练，只读旧目录，产物写到项目 .tmp。
+    #[test]
+    #[ignore = "需要本机存在旧 %APPDATA%\\local.mdre.prototype；读取旧目录并写入项目 .tmp"]
+    fn live_migration_from_real_legacy_appdata() {
+        let Some(appdata) = std::env::var_os("APPDATA") else { return; };
+        let legacy = legacy_app_data_roots(&PathBuf::from(appdata));
+        if !legacy.iter().any(|root| root.join("settings.json").is_file()) {
+            eprintln!("本机没有旧配置目录，跳过迁移演练");
+            return;
+        }
+        let new_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.tmp/rename/migration-probe-new");
+        let _ = fs::remove_dir_all(&new_root);
+        let copied = migrate_legacy_app_data(&new_root, &legacy).expect("真实旧目录迁移演练应成功");
+        println!("迁移 {} 项：{:?}", copied.len(), copied);
+        assert!(new_root.join("settings.json").is_file(), "真实旧配置应迁移 settings.json");
+        assert!(!new_root.join("tex-build").exists() && !new_root.join("tex-preview").exists(), "缓存目录不应迁移");
+        // 旧目录不删除。
+        assert!(legacy.iter().any(|root| root.join("settings.json").is_file()));
     }
 }
 

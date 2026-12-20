@@ -1,4 +1,4 @@
-// MDRE 0.2.5：可分享副本用到的字节工具（base64、内容哈希、图片类型嗅探）。
+// MarkFlow AW 0.2.5：可分享副本用到的字节工具（base64、内容哈希、图片类型嗅探）。
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';

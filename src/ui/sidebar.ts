@@ -12,7 +12,9 @@ export function setupSidebar(fail: (reason: unknown) => void) {
   };
   const applyRatio = (value: number) => {
     ratio = Math.max(20, Math.min(80, value));
-    panel.style.setProperty('--files-fr', `${ratio}fr`); panel.style.setProperty('--opened-fr', `${100 - ratio}fr`);
+    // 三个页签共用同一个“已打开文档”高度；切换页签只改变上方内容，不参与下方布局重排。
+    panel.style.setProperty('--files-fr', String(ratio)); panel.style.setProperty('--opened-fr', String(100 - ratio));
+    panel.style.setProperty('--opened-height', `${100 - ratio}%`);
     document.getElementById('file-list-divider')?.setAttribute('aria-valuenow', String(Math.round(ratio)));
   };
   const collapsed = () => {
@@ -36,8 +38,9 @@ export function setupSidebar(fail: (reason: unknown) => void) {
     divider.onpointerdown = event => { event.preventDefault(); divider.setPointerCapture(event.pointerId); };
     divider.onpointermove = event => {
       if (!divider.hasPointerCapture(event.pointerId)) return;
-      const rect = document.getElementById('files-view')!.getBoundingClientRect();
-      applyRatio((event.clientY - rect.top) / rect.height * 100);
+      const opened = document.getElementById('opened-files')!.getBoundingClientRect();
+      const height = panel.getBoundingClientRect().height;
+      if (height > 0) applyRatio(100 - (opened.bottom - event.clientY) / height * 100);
     };
     divider.onpointerup = event => { divider.releasePointerCapture(event.pointerId); void saveSettings({ file_list_ratio: Math.round(ratio) }).catch(fail); };
     divider.onkeydown = event => {

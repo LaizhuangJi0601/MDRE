@@ -56,10 +56,20 @@
   min-width: 100%;
 }
 
+/* Two-page layout: pages are grouped in rows inside the same scroller. */
+.mdre-pdf-spread {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+}
+
 .mdre-pdf-page {
   position: relative;
   flex: 0 0 auto;
   box-sizing: border-box;
+  overflow: hidden;
   background: var(--mdre-pdf-paper);
   border-radius: 2px;
   box-shadow: var(--mdre-pdf-shadow);
@@ -73,15 +83,81 @@
   height: 100%;
 }
 
-/* Floating page counter + zoom controls, bottom right. */
+/* Selectable pdf.js text layer, inert transparent text above the canvas. */
+.mdre-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 1;
+}
+
+.mdre-pdf-text-layer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.mdre-pdf-text-layer > :not(.markedContent),
+.mdre-pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+}
+
+.mdre-pdf-text-layer span.markedContent {
+  top: 0;
+  height: 0;
+}
+
+.mdre-pdf-text-layer span[role='img'] {
+  user-select: none;
+  cursor: default;
+}
+
+.mdre-pdf-text-layer ::selection {
+  background: rgba(0, 110, 255, 0.28);
+}
+
+.mdre-pdf-text-layer ::selection {
+  background: color-mix(in srgb, var(--mdre-pdf-accent) 32%, transparent);
+}
+
+/* Hand tool: no text selection, drag anywhere on the page area to pan. */
+.mdre-pdf-viewer.is-hand-tool .mdre-pdf-scroll {
+  cursor: grab;
+}
+
+.mdre-pdf-viewer.is-hand-tool .mdre-pdf-text-layer,
+.mdre-pdf-viewer.is-hand-tool .mdre-pdf-text-layer :is(span, br) {
+  user-select: none;
+  cursor: inherit;
+}
+
+.mdre-pdf-viewer.is-panning,
+.mdre-pdf-viewer.is-panning .mdre-pdf-scroll,
+.mdre-pdf-viewer.is-panning .mdre-pdf-text-layer {
+  cursor: grabbing;
+}
+
+/* Floating page counter + zoom/tool controls, bottom right. */
 .mdre-pdf-hud {
   position: absolute;
   right: 16px;
   bottom: 16px;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
+  max-width: calc(100% - 32px);
   padding: 4px 8px;
   border: 1px solid var(--mdre-pdf-border);
   border-radius: 8px;
@@ -136,6 +212,145 @@
 .mdre-pdf-zoom-button:focus-visible {
   outline: 2px solid var(--mdre-pdf-accent);
   outline-offset: 1px;
+}
+
+.mdre-pdf-select {
+  height: 24px;
+  max-width: 112px;
+  padding: 0 4px;
+  border: 1px solid var(--mdre-pdf-border);
+  border-radius: 6px;
+  background: var(--mdre-pdf-bg);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mdre-pdf-select:hover:not(:disabled) {
+  background: var(--mdre-pdf-hover);
+}
+
+.mdre-pdf-select:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mdre-pdf-select:focus-visible {
+  outline: 2px solid var(--mdre-pdf-accent);
+  outline-offset: 1px;
+}
+
+.mdre-pdf-tool-separator {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--mdre-pdf-border);
+  opacity: 0.7;
+}
+
+.mdre-pdf-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mdre-pdf-tool-button,
+.mdre-pdf-view-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.mdre-pdf-tool-button:hover:not(:disabled),
+.mdre-pdf-view-toggle:hover:not(:disabled) {
+  background: var(--mdre-pdf-hover);
+}
+
+.mdre-pdf-tool-button.is-active,
+.mdre-pdf-view-toggle.is-active {
+  background: color-mix(in srgb, var(--mdre-pdf-accent) 22%, transparent);
+  color: var(--mdre-pdf-accent);
+}
+
+.mdre-pdf-tool-button:disabled,
+.mdre-pdf-view-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.mdre-pdf-tool-button:focus-visible,
+.mdre-pdf-view-toggle:focus-visible {
+  outline: 2px solid var(--mdre-pdf-accent);
+  outline-offset: 1px;
+}
+
+.mdre-pdf-tool-button svg,
+.mdre-pdf-view-toggle svg {
+  display: block;
+  pointer-events: none;
+}
+
+/* Right-click context menu (copy / select all / copy page text). */
+.mdre-pdf-menu {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 184px;
+  padding: 4px;
+  border: 1px solid var(--mdre-pdf-border);
+  border-radius: 8px;
+  background: var(--mdre-pdf-bg);
+  box-shadow: var(--mdre-pdf-shadow);
+  user-select: none;
+}
+
+.mdre-pdf-menu[hidden] {
+  display: none;
+}
+
+.mdre-pdf-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.mdre-pdf-menu-item:hover:not(:disabled),
+.mdre-pdf-menu-item:focus-visible {
+  background: var(--mdre-pdf-hover);
+  outline: none;
+}
+
+.mdre-pdf-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.mdre-pdf-menu-shortcut {
+  color: var(--mdre-pdf-muted);
+  font-size: 11px;
 }
 
 /* Loading / error overlay. */

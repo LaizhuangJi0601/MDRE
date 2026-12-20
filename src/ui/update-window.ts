@@ -67,7 +67,7 @@ export function setupUpdateWindow(options: { close: () => void }) {
     const size = formatBytes(Number(state.info?.assetSize ?? state.info?.asset_size ?? 0));
     if (size) rows.push(`${t('安装包大小')} · ${size}`);
     meta.replaceChildren(...rows.map(text => Object.assign(document.createElement('p'), { textContent: text })));
-    notes.textContent = state.info?.notes ?? '';
+    notes.textContent = (state.info?.notes ?? '').replaceAll('MDRE', 'MarkFlow AW');
     notes.hidden = !state.info?.notes;
     progress.hidden = state.phase !== 'downloading';
     error.textContent = state.error;

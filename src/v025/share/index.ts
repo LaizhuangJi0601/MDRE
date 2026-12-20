@@ -1,4 +1,4 @@
-// MDRE 0.2.5：导出可分享副本（Markdown + 被引用图片打包为 zip）。
+// MarkFlow AW 0.2.5：导出可分享副本（Markdown + 被引用图片打包为 zip）。
 // 原文档与源图片只读不写；图片目标在副本 Markdown 中改写为 zip 内相对路径。
 import { env, registerV025Api, type V025Env } from '../runtime';
 import { collectImageReferences, imageExtensionOf, type ImageReference } from '../../image-references';
@@ -64,7 +64,7 @@ function whenElement<T extends Element>(selector: string, callback: (element: T)
     if (finished) return;
     finished = true;
     observer.disconnect();
-    console.error('MDRE 0.2.5：等待导出菜单容器超时', selector);
+    console.error('MarkFlow AW 0.2.5：等待导出菜单容器超时', selector);
   }, timeoutMs);
 }
 
@@ -83,7 +83,7 @@ function installMenuItem() {
   whenElement<HTMLElement>('#export-menu', trigger => {
     const popup = trigger.closest('.menu')?.querySelector<HTMLElement>('.menu-popup');
     if (popup) appendExportItem(popup, 'share-copy', false);
-    else console.error('MDRE 0.2.5：未找到桌面版导出菜单弹层');
+    else console.error('MarkFlow AW 0.2.5：未找到桌面版导出菜单弹层');
   });
 }
 

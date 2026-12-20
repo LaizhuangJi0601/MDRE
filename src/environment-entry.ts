@@ -1,0 +1,17 @@
+import './style.css';
+import { loadSettings, settings } from './persistence/settings';
+import { setupLanguage } from './i18n/ui';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { applyMotion } from './ui/motion';
+import { applyUiScale } from './ui/ui-scale';
+import { setupAiEnvironmentWindow } from './ai/environment';
+document.body.classList.add('aux-booting');
+await loadSettings();
+setupLanguage();
+applyMotion();
+const value = settings();
+document.documentElement.dataset.theme = value.theme === 'system' ? (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light') : value.theme;
+applyUiScale(value.ui_scale);
+void getCurrentWindow().setTitle(value.language === 'en' ? 'MarkFlow Environment Check' : 'MarkFlow 环境检测');
+await setupAiEnvironmentWindow({ close: () => { void getCurrentWindow().close(); } });
+requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('aux-booting')));

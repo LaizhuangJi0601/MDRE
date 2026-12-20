@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "environment-window",
+  "description": "AI environment check window",
+  "windows": ["environment"],
+  "permissions": ["core:default", "core:window:allow-set-title", "core:window:allow-close", "core:window:allow-destroy", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-start-dragging", "core:window:allow-set-size", "core:window:allow-set-position", "core:window:allow-maximize", "core:window:allow-unmaximize", "core:window:allow-is-maximized", "core:window:allow-inner-size", "core:window:allow-outer-position", "core:window:allow-scale-factor"]
+}
