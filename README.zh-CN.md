@@ -14,7 +14,9 @@
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-> **关于名称：MDRE 已升级为 MarkFlow AW。** 项目从专注 Markdown 双栏编辑的 MDRE，发展为面向 Windows 的写作、排版与多格式阅读工作区，因此自 0.3.1 起启用新名称 **MarkFlow AW**。这次升级不是另起一个项目，而是原有编辑体验的延续：保留源码/富文本同步编辑、公式、Mermaid、TeX 与导出能力，并扩展到 PDF、Word、PowerPoint、图片、表格、HTML、Notebook 与音视频，同时改善界面密度、缩放、恢复与 AI 辅助体验。仓库地址与部分历史文件名继续保留 `MDRE` 以兼容已有链接；Windows 桌面版的可执行文件为 `MarkFlowAW.exe`，VS Code 插件版也基于同一代 0.3.4 代码。
+**MDRE 已在 0.3.4 版本中正式升级为 MarkFlow AW（Academic Writing，学术写作）。** 从专注 Markdown 双栏编辑的 MDRE，发展为面向以 Markdown 文件为基础的论文写作场景的桌面写作与排版工具。在保留源码与富文本同步编辑、公式、Mermaid 图表、代码高亮和导出等能力的基础上，新增了可选的 AI 助手，用于辅助对话、处理工作区资料、修改文档和完成写作相关任务；同时增加了 PDF、Word、PowerPoint、图片、表格、HTML、Notebook 和音视频等多种文档的查看能力。
+
+其中，TeX 写作能力可结合本机 TeX Live 编译器编译 `.tex` 文件，在应用内查看编译结果、日志与问题，并管理预览和导出产物，方便在论文写作过程中反复修改、编译和检查排版效果。
 
 ## 界面预览
 

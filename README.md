@@ -14,7 +14,9 @@
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-> **About the name: MDRE is now MarkFlow AW.** MDRE began as a focused two-pane Markdown editor. It has grown into a Windows workspace for writing, typesetting and reading many document formats, so it adopted the new name **MarkFlow AW** starting with 0.3.1. This is an evolution of the same project, not a separate product: synchronized source/rich-text editing, math, Mermaid, TeX and export remain, while PDF, Word, PowerPoint, images, spreadsheets, HTML, notebooks and media have joined the workspace, with refinements to interface density, scaling, recovery and optional AI assistance. The repository URL and some historical filenames retain `MDRE` for compatibility; the Windows executable is `MarkFlowAW.exe`, and the VS Code extension is also aligned on the 0.3.4 generation.
+**MDRE has officially become MarkFlow AW (Academic Writing) in version 0.3.4.** From focused two-pane Markdown editing in MDRE to a desktop writing and typesetting tool for paper writing based on Markdown files, MarkFlow AW retains synchronized source and rich-text editing, math, Mermaid diagrams, code highlighting and export while adding an optional AI assistant for dialogue, workspace materials, document editing and writing-related tasks. PDF, Word, PowerPoint, images, spreadsheets, HTML, notebooks and audio/video can also be viewed in the application.
+
+The TeX workflow can use a local TeX Live compiler to build `.tex` files, inspect compilation results, logs and issues in the application, and manage previews and exported artifacts for repeated editing, compilation and layout checks during paper writing.
 
 ## Screenshot
 
